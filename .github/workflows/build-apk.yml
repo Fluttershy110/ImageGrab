@@ -32,6 +32,22 @@ jobs:
           fi
           chmod +x ./gradlew
 
+      - name: Ensure debug.keystore exists
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            echo "Generating temporary debug.keystore for CI build..."
+            keytool -genkeypair \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -noprompt
+          fi
+
       - name: Compile Debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
