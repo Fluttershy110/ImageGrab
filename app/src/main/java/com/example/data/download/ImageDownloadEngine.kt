@@ -1,0 +1,504 @@
+package com.example.data.download
+
+import android.app.DownloadManager
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.documentfile.provider.DocumentFile
+import androidx.exifinterface.media.ExifInterface
+import com.example.data.extraction.SpriteCropHelper
+import com.example.data.extraction.UrlUtils
+import com.example.data.network.HttpClientProvider
+import com.example.domain.model.DownloadConfig
+import com.example.domain.model.ExtractedImage
+import com.example.domain.model.MaxWidthOption
+import com.example.domain.model.OutputFormat
+import com.example.domain.model.QualityPreset
+import com.example.domain.model.SpriteCropRect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+sealed interface SingleDownloadResult {
+    data class Saved(val displayPath: String) : SingleDownloadResult
+    data object SkippedDuplicate : SingleDownloadResult
+    data class QueuedDownloadManager(val displayPath: String) : SingleDownloadResult
+    data class Failed(val reason: String) : SingleDownloadResult
+}
+
+class ImageDownloadEngine(
+    private val context: Context,
+    private val client: OkHttpClient = HttpClientProvider.client
+) {
+
+    suspend fun downloadSingleImage(
+        image: ExtractedImage,
+        config: DownloadConfig,
+        index: Int
+    ): SingleDownloadResult = withContext(Dispatchers.IO) {
+        val safeProject = UrlUtils.sanitizeFolderName(config.projectName, "ImageGrab")
+        val targetInfo = resolveFilenameAndMime(image, config, index)
+
+        if (config.skipDuplicates && existsInProjectFolder(safeProject, targetInfo.fileName, config.customBaseFolderUri)) {
+            return@withContext SingleDownloadResult.SkippedDuplicate
+        }
+
+        val needsTransform = image.cropRect != null ||
+            config.qualityPreset != QualityPreset.ORIGINAL ||
+            config.maxWidth != MaxWidthOption.ORIGINAL ||
+            config.outputFormat != OutputFormat.ORIGINAL
+
+        // Layer 1: Direct OkHttp Streaming with configured headers, timeout, and retries
+        val prefs = HttpClientProvider.currentPrefs
+        val request = HttpClientProvider.buildRequest(
+            url = image.url,
+            referer = image.referer,
+            accept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+        )
+        val okClient = HttpClientProvider.clientForTimeout(prefs.deepScanTimeoutSec)
+        val totalAttempts = prefs.maxRetries.coerceIn(0, 5) + 1
+
+        var httpAttempt: HttpResult = HttpResult.HttpError(-1, "Network error")
+        for (attempt in 0 until totalAttempts) {
+            httpAttempt = runCatching {
+                okClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        return@use HttpResult.HttpError(response.code, "HTTP ${response.code}")
+                    }
+                    val body = response.body ?: return@use HttpResult.HttpError(0, "Empty response")
+                    val serverMime = response.header("Content-Type")
+                    val effectiveMime = if (!serverMime.isNullOrBlank() && serverMime.startsWith("image/", true)) {
+                        serverMime.substringBefore(';').trim()
+                    } else targetInfo.mimeType
+
+                    if (!needsTransform) {
+                        val finalBytes = body.bytes()
+                        if (finalBytes.isEmpty()) return@use HttpResult.HttpError(0, "Empty file")
+                        val savedPath = writeBytesToDestination(
+                            bytes = finalBytes,
+                            fileName = targetInfo.fileName,
+                            mimeType = effectiveMime,
+                            projectFolder = safeProject,
+                            customBaseUri = config.customBaseFolderUri
+                        )
+                        if (savedPath != null) HttpResult.Success(savedPath)
+                        else HttpResult.HttpError(0, "Storage write failed")
+                    } else {
+                        // Layer 2: Sprite crop + Bitmap resize/re-encode + EXIF orientation
+                        val rawBytes = body.bytes()
+                        val processed = processBitmap(rawBytes, config, image.cropRect)
+                            ?: return@use HttpResult.HttpError(0, "Bitmap decode failed")
+                        val savedPath = writeBytesToDestination(
+                            bytes = processed.bytes,
+                            fileName = targetInfo.fileName,
+                            mimeType = processed.mimeType,
+                            projectFolder = safeProject,
+                            customBaseUri = config.customBaseFolderUri
+                        )
+                        if (savedPath != null) HttpResult.Success(savedPath)
+                        else HttpResult.HttpError(0, "Storage write failed")
+                    }
+                }
+            }.getOrElse { ex ->
+                HttpResult.HttpError(-1, ex.localizedMessage ?: "Network error")
+            }
+
+            if (httpAttempt is HttpResult.Success) break
+            val code = (httpAttempt as HttpResult.HttpError).code
+            if (code in 400..499 && code != 429) break
+            if (attempt < totalAttempts - 1) {
+                kotlinx.coroutines.delay(350L * (attempt + 1))
+            }
+        }
+
+        when (httpAttempt) {
+            is HttpResult.Success -> SingleDownloadResult.Saved(httpAttempt.path)
+            is HttpResult.HttpError -> {
+                // Layer 4: Automatic DownloadManager fallback for stubborn CDNs (403, 503, 429, network edge cases)
+                val dmFallback = if (!needsTransform && (httpAttempt.code in listOf(403, 429, 503, -1))) {
+                    enqueueViaDownloadManager(image, safeProject, targetInfo.fileName, targetInfo.mimeType)
+                } else false
+
+                if (dmFallback) {
+                    SingleDownloadResult.QueuedDownloadManager("Pictures/ImageGrab/$safeProject/${targetInfo.fileName}")
+                } else {
+                    SingleDownloadResult.Failed(httpAttempt.reason)
+                }
+            }
+        }
+    }
+
+    suspend fun exportProjectAsZip(
+        images: List<ExtractedImage>,
+        config: DownloadConfig,
+        onProgress: (completed: Int, total: Int, currentName: String) -> Unit
+    ): ZipExportResult = withContext(Dispatchers.IO) {
+        val safeProject = UrlUtils.sanitizeFolderName(config.projectName, "ImageGrab")
+        val zipFileName = "$safeProject.zip"
+        val failed = mutableListOf<Pair<ExtractedImage, String>>()
+        var saved = 0
+        val usedNames = HashSet<String>()
+
+        val outputInfo = openZipOutputStream(zipFileName)
+            ?: return@withContext ZipExportResult(null, 0, images.map { it to "Cannot create ZIP file" })
+
+        try {
+            ZipOutputStream(outputInfo.stream).use { zos ->
+                images.forEachIndexed { idx, img ->
+                    val target = resolveFilenameAndMime(img, config, idx)
+                    var entryName = target.fileName
+                    var suffix = 1
+                    while (!usedNames.add(entryName.lowercase())) {
+                        val base = target.fileName.substringBeforeLast('.')
+                        val ext = target.fileName.substringAfterLast('.', "jpg")
+                        entryName = "${base}_$suffix.$ext"
+                        suffix++
+                    }
+                    onProgress(idx, images.size, entryName)
+
+                    val req = HttpClientProvider.buildRequest(
+                        url = img.url,
+                        referer = img.referer,
+                        accept = "image/*,*/*;q=0.8"
+                    )
+                    val okClient = HttpClientProvider.clientForTimeout(HttpClientProvider.currentPrefs.deepScanTimeoutSec)
+
+                    val bytes = runCatching {
+                        okClient.newCall(req).execute().use { res ->
+                            if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code}")
+                            val raw = res.body?.bytes() ?: throw IllegalStateException("Empty body")
+                            val needsTransform = img.cropRect != null ||
+                                config.qualityPreset != QualityPreset.ORIGINAL ||
+                                config.maxWidth != MaxWidthOption.ORIGINAL ||
+                                config.outputFormat != OutputFormat.ORIGINAL
+                            if (needsTransform) {
+                                processBitmap(raw, config, img.cropRect)?.bytes ?: raw
+                            } else raw
+                        }
+                    }
+
+                    bytes.onSuccess { data ->
+                        zos.putNextEntry(ZipEntry(entryName))
+                        zos.write(data)
+                        zos.closeEntry()
+                        saved++
+                    }.onFailure { err ->
+                        failed.add(img to (err.localizedMessage ?: "Download failed"))
+                    }
+                }
+            }
+            outputInfo.onComplete(true)
+            ZipExportResult(outputInfo.displayPath, saved, failed)
+        } catch (t: Throwable) {
+            outputInfo.onComplete(false)
+            ZipExportResult(null, saved, failed + images.drop(saved).map { it to (t.localizedMessage ?: "ZIP error") })
+        }
+    }
+
+    data class ZipExportResult(
+        val displayPath: String?,
+        val savedCount: Int,
+        val failed: List<Pair<ExtractedImage, String>>
+    )
+
+    private data class TargetFileInfo(val fileName: String, val mimeType: String)
+    private data class ProcessedBytes(val bytes: ByteArray, val mimeType: String)
+    private sealed interface HttpResult {
+        data class Success(val path: String) : HttpResult
+        data class HttpError(val code: Int, val reason: String) : HttpResult
+    }
+
+    private fun resolveFilenameAndMime(
+        image: ExtractedImage,
+        config: DownloadConfig,
+        index: Int
+    ): TargetFileInfo {
+        val rawName = UrlUtils.sanitizeFileName(image.filename, "image_${index + 1}.jpg")
+        val baseName = rawName.substringBeforeLast('.')
+        val origExt = rawName.substringAfterLast('.', "jpg").lowercase()
+        val finalExt = config.outputFormat.extension ?: origExt
+        val finalMime = config.outputFormat.mimeType ?: UrlUtils.mimeForExtension(finalExt)
+        return TargetFileInfo(fileName = "$baseName.$finalExt", mimeType = finalMime)
+    }
+
+    private fun processBitmap(
+        rawBytes: ByteArray,
+        config: DownloadConfig,
+        cropRect: SpriteCropRect? = null
+    ): ProcessedBytes? {
+        var decoded: Bitmap? = null
+        var oriented: Bitmap? = null
+        var cropped: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOpts)
+            val srcW = boundsOpts.outWidth
+            val srcH = boundsOpts.outHeight
+            if (srcW <= 0 || srcH <= 0) return null
+
+            val maxDimensionCap = if (cropRect != null) 8192 else (config.maxWidth.maxWidthPx ?: 4096)
+            var sampleSize = 1
+            if (srcW > maxDimensionCap || srcH > maxDimensionCap) {
+                val halfW = srcW / 2
+                val halfH = srcH / 2
+                while ((halfW / sampleSize) >= maxDimensionCap || (halfH / sampleSize) >= maxDimensionCap) {
+                    sampleSize *= 2
+                }
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize.coerceAtLeast(1)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+
+            decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return null
+            oriented = applyExifOrientation(decoded, rawBytes)
+            cropped = if (cropRect != null) {
+                val scaledCrop = if (!cropRect.isNormalized && sampleSize > 1) {
+                    cropRect.copy(
+                        x = cropRect.x / sampleSize,
+                        y = cropRect.y / sampleSize,
+                        width = cropRect.width / sampleSize,
+                        height = cropRect.height / sampleSize
+                    )
+                } else cropRect
+                SpriteCropHelper.cropBitmap(oriented, scaledCrop)
+            } else oriented
+            scaled = scaleIfNeeded(cropped, config.maxWidth.maxWidthPx)
+
+            val format = when (config.outputFormat) {
+                OutputFormat.PNG -> Bitmap.CompressFormat.PNG
+                OutputFormat.WEBP -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP
+                }
+                OutputFormat.JPG, OutputFormat.ORIGINAL -> Bitmap.CompressFormat.JPEG
+            }
+            val mime = when (format) {
+                Bitmap.CompressFormat.PNG -> "image/png"
+                Bitmap.CompressFormat.JPEG -> "image/jpeg"
+                else -> "image/webp"
+            }
+            val quality = if (format == Bitmap.CompressFormat.PNG) 100 else config.qualityPreset.quality
+            val out = ByteArrayOutputStream()
+            scaled.compress(format, quality, out)
+            ProcessedBytes(out.toByteArray(), mime)
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            if (scaled != null && scaled !== cropped && !scaled.isRecycled) scaled.recycle()
+            if (cropped != null && cropped !== oriented && !cropped.isRecycled) cropped.recycle()
+            if (oriented != null && oriented !== decoded && !oriented.isRecycled) oriented.recycle()
+            if (decoded != null && !decoded.isRecycled) decoded.recycle()
+        }
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, rawBytes: ByteArray): Bitmap {
+        val orientation = runCatching {
+            val exif = ExifInterface(ByteArrayInputStream(rawBytes))
+            exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            else -> return bitmap
+        }
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrDefault(bitmap)
+    }
+
+    private fun scaleIfNeeded(bitmap: Bitmap, maxWidthPx: Int?): Bitmap {
+        if (maxWidthPx == null || bitmap.width <= maxWidthPx) return bitmap
+        val ratio = maxWidthPx.toFloat() / bitmap.width.toFloat()
+        val targetHeight = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, maxWidthPx, targetHeight, true)
+    }
+
+    private fun existsInProjectFolder(
+        projectFolder: String,
+        fileName: String,
+        customBaseUri: String?
+    ): Boolean {
+        if (!customBaseUri.isNullOrBlank()) {
+            val rootDoc = runCatching { DocumentFile.fromTreeUri(context, Uri.parse(customBaseUri)) }.getOrNull()
+            val sub = rootDoc?.findFile(projectFolder)
+            return sub?.findFile(fileName) != null
+        }
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relPath = "${Environment.DIRECTORY_PICTURES}/ImageGrab/$projectFolder/"
+            val projection = arrayOf(MediaStore.Images.Media._ID)
+            val selection = "${MediaStore.Images.Media.DISPLAY_NAME} = ? AND ${MediaStore.Images.Media.RELATIVE_PATH} = ?"
+            val args = arrayOf(fileName, relPath)
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                args,
+                null
+            )?.use { cursor -> cursor.count > 0 } ?: false
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                "ImageGrab/$projectFolder"
+            )
+            File(dir, fileName).exists()
+        }
+    }
+
+    private fun writeBytesToDestination(
+        bytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        projectFolder: String,
+        customBaseUri: String?
+    ): String? {
+        // Custom SAF folder selected by user
+        if (!customBaseUri.isNullOrBlank()) {
+            val rootDoc = runCatching { DocumentFile.fromTreeUri(context, Uri.parse(customBaseUri)) }.getOrNull()
+            if (rootDoc != null) {
+                val projectDir = rootDoc.findFile(projectFolder) ?: rootDoc.createDirectory(projectFolder)
+                val fileDoc = projectDir?.createFile(mimeType, fileName)
+                if (fileDoc != null) {
+                    context.contentResolver.openOutputStream(fileDoc.uri)?.use { it.write(bytes) }
+                    return "${rootDoc.name}/$projectFolder/$fileName"
+                }
+            }
+        }
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relativePath = "${Environment.DIRECTORY_PICTURES}/ImageGrab/$projectFolder"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+                put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return null
+            val wrote = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                true
+            }.getOrDefault(false)
+            if (wrote) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                context.contentResolver.update(uri, values, null, null)
+                "$relativePath/$fileName"
+            } else {
+                context.contentResolver.delete(uri, null, null)
+                null
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                "ImageGrab/$projectFolder"
+            )
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, fileName)
+            FileOutputStream(outFile).use { it.write(bytes) }
+            "Pictures/ImageGrab/$projectFolder/$fileName"
+        }
+    }
+
+    private fun enqueueViaDownloadManager(
+        image: ExtractedImage,
+        projectFolder: String,
+        fileName: String,
+        mimeType: String
+    ): Boolean {
+        return runCatching {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return false
+            val request = DownloadManager.Request(Uri.parse(image.url)).apply {
+                setTitle(fileName)
+                setMimeType(mimeType)
+                addRequestHeader("User-Agent", HttpClientProvider.BROWSER_USER_AGENT)
+                if (HttpClientProvider.currentPrefs.sendRefererHeader && !image.referer.isNullOrBlank()) {
+                    addRequestHeader("Referer", image.referer)
+                }
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_PICTURES,
+                    "ImageGrab/$projectFolder/$fileName"
+                )
+            }
+            dm.enqueue(request)
+            true
+        }.getOrDefault(false)
+    }
+
+    private data class ZipOutputHandle(
+        val stream: OutputStream,
+        val displayPath: String,
+        val onComplete: (success: Boolean) -> Unit
+    )
+
+    private fun openZipOutputStream(zipFileName: String): ZipOutputHandle? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/ImageGrab"
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, zipFileName)
+                put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return null
+            val stream = context.contentResolver.openOutputStream(uri) ?: run {
+                context.contentResolver.delete(uri, null, null)
+                return null
+            }
+            ZipOutputHandle(
+                stream = stream,
+                displayPath = "$relativePath/$zipFileName",
+                onComplete = { ok ->
+                    if (ok) {
+                        val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                        context.contentResolver.update(uri, done, null, null)
+                    } else {
+                        context.contentResolver.delete(uri, null, null)
+                    }
+                }
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "ImageGrab"
+            )
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, zipFileName)
+            ZipOutputHandle(
+                stream = FileOutputStream(outFile),
+                displayPath = "Downloads/ImageGrab/$zipFileName",
+                onComplete = { ok -> if (!ok && outFile.exists()) outFile.delete() }
+            )
+        }
+    }
+}

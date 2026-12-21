@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ImageGrab</string>
+    <string name="app_tagline">Smart web image &amp; gallery extractor</string>
+    <string name="quick_grab_title">Quick Grab</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Extract</string>
+    <string name="nav_history">History</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home & Input -->
+    <string name="url_input_hint">Enter page URL (https://…)</string>
+    <string name="url_input_label">Web page address</string>
+    <string name="btn_extract">Extract Images</string>
+    <string name="btn_paste">Paste</string>
+    <string name="btn_clear">Clear</string>
+    <string name="btn_mini_browser">Mini Browser</string>
+    <string name="tab_url_mode">URL</string>
+    <string name="tab_paste_html">Paste HTML</string>
+    <string name="html_input_hint">Paste raw HTML page source here…</string>
+    <string name="html_base_url_hint">Base URL (optional, for relative links)</string>
+    <string name="btn_parse_html">Parse HTML</string>
+    <string name="error_invalid_url">Please enter a valid web address (http:// or https://).</string>
+    <string name="error_empty_html">Please paste some HTML source code first.</string>
+    <string name="clipboard_pill_label">Link detected</string>
+    <string name="clipboard_pill_action">Grab now</string>
+    <string name="clipboard_dismiss">Dismiss</string>
+
+    <!-- Extraction Options -->
+    <string name="opt_deep_scan_title">Deep Gallery Scan</string>
+    <string name="opt_deep_scan_desc">Follows item links (1-hop) to capture full-resolution originals</string>
+    <string name="opt_resolve_originals_title">Smart Original Resolver</string>
+    <string name="opt_resolve_originals_desc">Strips thumbnail suffixes like -300x200 &amp; resize params</string>
+    <string name="opt_hide_tracking_title">Hide tiny tracking pixels</string>
+    <string name="opt_hide_tracking_desc">Filters images smaller than 10×10 px</string>
+    <string name="opt_js_fallback_title">Auto JS WebView fallback</string>
+    <string name="opt_js_fallback_desc">Renders JS/SPA pages off-screen when static HTML finds few images</string>
+
+    <!-- Scan Progress & Status -->
+    <string name="scan_connecting">Fetching page source…</string>
+    <string name="scan_parsing">Extracting image candidates…</string>
+    <string name="scan_resolving">Resolving original full-size URLs…</string>
+    <string name="scan_deep_progress">Deep scanning: %1$d / %2$d pages scanned</string>
+    <string name="scan_js_fallback">Rendering page with JavaScript WebView…</string>
+    <string name="scan_complete_summary">%1$d images found</string>
+    <string name="scan_cancel">Stop scan</string>
+    <string name="scan_error_title">Could not extract images</string>
+    <string name="scan_empty_title">No images found</string>
+    <string name="scan_empty_desc">Try enabling Deep Gallery Scan, using Mini Browser, or pasting raw HTML.</string>
+    <string name="scan_retry">Retry</string>
+    <string name="gallery_detected_banner">Gallery page detected — %1$d linked items ready for Deep Scan</string>
+    <string name="btn_open_mini_browser">Open in Mini Browser</string>
+
+    <!-- Gallery & Filters -->
+    <string name="gallery_title">Extracted Gallery</string>
+    <string name="search_images_hint">Search filename or alt text…</string>
+    <string name="filter_all">All</string>
+    <string name="sort_original">Original order</string>
+    <string name="sort_largest">Largest</string>
+    <string name="sort_smallest">Smallest</string>
+    <string name="selection_count">%1$d selected</string>
+    <string name="select_all">Select all</string>
+    <string name="clear_selection">Clear</string>
+    <string name="bookmark_add">Bookmark gallery</string>
+    <string name="bookmark_remove">Remove bookmark</string>
+    <string name="btn_download_all">Download all (%1$d)</string>
+    <string name="btn_download_selected">Download selected (%1$d)</string>
+    <string name="show_tiny_pixels">Show tiny pixels</string>
+    <string name="hide_tiny_pixels">Hide tiny pixels</string>
+    <string name="deep_pair_badge">Original</string>
+    <string name="js_badge">JS</string>
+    <string name="resolved_badge">HD</string>
+    <string name="unknown_size">Unknown</string>
+    <string name="content_desc_image_card">Extracted image preview</string>
+    <string name="content_desc_back">Back</string>
+    <string name="content_desc_close">Close</string>
+
+    <!-- Mini Browser -->
+    <string name="mini_browser_title">Mini Browser</string>
+    <string name="mini_browser_grab_btn">Grab Images from This Page</string>
+    <string name="mini_browser_loading">Loading page…</string>
+
+    <!-- Fullscreen Viewer -->
+    <string name="viewer_download_original">Download Original</string>
+    <string name="viewer_download_preset">Download (Preset)</string>
+    <string name="viewer_copy_url">Copy URL</string>
+    <string name="viewer_share">Share</string>
+    <string name="viewer_open_browser">Open in Browser</string>
+    <string name="viewer_metadata">Details</string>
+    <string name="meta_filename">Filename</string>
+    <string name="meta_format">Format</string>
+    <string name="meta_dimensions">Dimensions</string>
+    <string name="meta_source">Source</string>
+    <string name="meta_alt">Alt text</string>
+    <string name="meta_url">Image URL</string>
+    <string name="meta_page_url">Item page</string>
+    <string name="toast_url_copied">URL copied to clipboard</string>
+    <string name="toast_download_started">Download started</string>
+    <string name="toast_saved_single">Saved to %1$s</string>
+    <string name="toast_save_failed">Download failed</string>
+
+    <!-- Download Config Sheet -->
+    <string name="download_sheet_title">Download Settings</string>
+    <string name="download_scope_all">All visible (%1$d)</string>
+    <string name="download_scope_selected">Selected only (%1$d)</string>
+    <string name="project_folder_label">Project subfolder</string>
+    <string name="project_name_title_chip">Page title</string>
+    <string name="project_name_domain_chip">Domain</string>
+    <string name="project_name_custom_chip">Custom</string>
+    <string name="project_name_hint">Project folder name</string>
+    <string name="base_folder_label">Base folder</string>
+    <string name="base_folder_default">Pictures/ImageGrab</string>
+    <string name="btn_choose_folder">Change folder</string>
+    <string name="btn_reset_folder">Reset default</string>
+    <string name="skip_duplicates_label">Skip already downloaded files in project</string>
+    <string name="export_zip_label">Export bundle as ZIP (Downloads/ImageGrab/)</string>
+    <string name="quality_preset_label">Quality preset</string>
+    <string name="quality_original">Original</string>
+    <string name="quality_high">High (90%)</string>
+    <string name="quality_medium">Medium (70%)</string>
+    <string name="quality_low">Low (45%)</string>
+    <string name="max_width_label">Max width resize</string>
+    <string name="output_format_label">Output format</string>
+    <string name="btn_start_download">Start Download</string>
+    <string name="notif_channel_name">ImageGrab Downloads</string>
+    <string name="notif_channel_desc">Shows live progress for image batch downloads</string>
+    <string name="notif_downloading_title">Downloading %1$s</string>
+    <string name="notif_downloading_progress">%1$d of %2$d completed</string>
+    <string name="notif_action_cancel">Cancel</string>
+    <string name="notif_complete_title">Download complete</string>
+    <string name="notif_complete_body">Saved %1$d • Skipped %2$d • Failed %3$d</string>
+    <string name="download_summary_title">Download Summary</string>
+    <string name="download_summary_saved">Saved</string>
+    <string name="download_summary_skipped">Skipped</string>
+    <string name="download_summary_failed">Failed</string>
+    <string name="download_failed_section">Failed items</string>
+    <string name="btn_retry_failed">Retry failed (%1$d)</string>
+    <string name="btn_done">Done</string>
+    <string name="download_in_progress">Downloading %1$d / %2$d…</string>
+    <string name="zip_created_label">ZIP exported: %1$s</string>
+
+    <!-- History & Bookmarks -->
+    <string name="history_title">History &amp; Bookmarks</string>
+    <string name="history_tab_recent">Recent</string>
+    <string name="history_tab_bookmarks">Bookmarks</string>
+    <string name="history_empty_title">No saved scans yet</string>
+    <string name="history_empty_desc">Extracted galleries will automatically appear here for quick re-scans.</string>
+    <string name="bookmarks_empty_title">No bookmarked galleries</string>
+    <string name="bookmarks_empty_desc">Tap the bookmark icon on any gallery to pin it here.</string>
+    <string name="history_images_count">%1$d images</string>
+    <string name="history_rescan">Re-scan</string>
+    <string name="history_delete">Delete</string>
+    <string name="history_clear_all">Clear history</string>
+    <string name="recent_section_title">Recent &amp; Bookmarked</string>
+    <string name="see_all">See all</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_style">Visual Style</string>
+    <string name="style_expressive">Expressive</string>
+    <string name="style_expressive_desc">Soft 24–28dp corners, vibrant tonal surfaces &amp; pill buttons</string>
+    <string name="style_minimalist">Minimalist</string>
+    <string name="style_minimalist_desc">Photo-first layout, crisp hairlines &amp; calm whitespace</string>
+    <string name="style_oled">OLED Black</string>
+    <string name="style_oled_desc">True #000000 pitch black surfaces for AMOLED screens</string>
+    <string name="settings_section_theme">Appearance</string>
+    <string name="theme_mode_label">Theme mode</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="dynamic_color_title">Dynamic Color (Material You)</string>
+    <string name="dynamic_color_desc">Adapts palette from your wallpaper on Android 12+</string>
+    <string name="dynamic_color_unavailable">Uses Deep Teal &amp; Mint palette on Android 7–11</string>
+    <string name="settings_section_language">Language</string>
+    <string name="language_fa">فارسی (Persian • RTL)</string>
+    <string name="language_en">English (LTR)</string>
+    <string name="settings_section_extraction">Extraction Defaults</string>
+    <string name="deep_scan_limit_label">Deep Scan page limit: %1$d</string>
+    <string name="deep_scan_workers_label">Parallel workers: %1$d</string>
+    <string name="settings_section_storage">Storage</string>
+    <string name="settings_about_title">About ImageGrab</string>
+    <string name="settings_about_desc">Version 1.0 • Native Android (Kotlin &amp; Compose)</string>
+
+    <!-- Quick Grab -->
+    <string name="quick_grab_scanning">Scanning shared link…</string>
+    <string name="quick_grab_expand">Expand full view</string>
+    <string name="quick_grab_download_now">Download all (%1$d)</string>
+
+    <!-- Modular Settings -->
+    <string name="settings_reset_section">Reset section</string>
+    <string name="settings_reset_all">Reset all settings to defaults</string>
+    <string name="settings_reset_all_confirm_title">Reset all settings?</string>
+    <string name="settings_reset_all_confirm_desc">All Deep Scan, extraction, network, download, and theme preferences will return to their default values.</string>
+    <string name="settings_reset_confirm_btn">Reset</string>
+    <string name="settings_cancel_btn">Cancel</string>
+    <string name="settings_section_reset_done">Section reset to defaults</string>
+    <string name="settings_all_reset_done">All settings restored to defaults</string>
+
+    <string name="settings_section_deep_scan">Deep Gallery Scan</string>
+    <string name="deep_scan_mode_label">Scan mode</string>
+    <string name="deep_scan_mode_off">Always Off</string>
+    <string name="deep_scan_mode_auto">Auto-detect</string>
+    <string name="deep_scan_mode_on">Always On</string>
+    <string name="deep_scan_max_pages_label">Max pages to scan: %1$d</string>
+    <string name="deep_scan_timeout_label">Request timeout: %1$ds</string>
+    <string name="deep_scan_delay_label">Polite delay between requests: %1$dms</string>
+    <string name="deep_scan_same_domain_title">Same-domain only</string>
+    <string name="deep_scan_same_domain_desc">Ignore external links when crawling gallery items</string>
+    <string name="deep_scan_only_img_title">Only follow links wrapping &lt;img&gt;</string>
+    <string name="deep_scan_only_img_desc">Skip plain text links to focus on visual gallery cards</string>
+    <string name="deep_scan_include_kw_label">Include URL keywords (optional)</string>
+    <string name="deep_scan_include_kw_hint">e.g. photo, gallery, item</string>
+    <string name="deep_scan_exclude_kw_label">Exclude URL keywords</string>
+    <string name="deep_scan_exclude_kw_hint">e.g. login, tag, ads, cart</string>
+    <string name="deep_scan_result_mode_label">Result handling</string>
+    <string name="deep_scan_replace_thumb">Replace thumbnail with original</string>
+    <string name="deep_scan_keep_both">Keep both</string>
+
+    <string name="settings_section_modules">Extraction Engine Modules</string>
+    <string name="mod_standard_html_title">Standard HTML / Meta / CSS</string>
+    <string name="mod_standard_html_desc">Parse img tags, srcset, og:image, JSON-LD &amp; CSS backgrounds</string>
+    <string name="mod_js_wait_label">JS WebView wait time: %1$dms</string>
+    <string name="filter_min_width_label">Minimum width: %1$dpx</string>
+    <string name="filter_min_height_label">Minimum height: %1$dpx</string>
+    <string name="filter_no_limit">No limit</string>
+
+    <string name="settings_section_network">Network &amp; Request Settings</string>
+    <string name="ua_preset_label">User-Agent preset</string>
+    <string name="ua_mobile_chrome">Mobile Chrome</string>
+    <string name="ua_desktop_chrome">Desktop Chrome</string>
+    <string name="ua_custom">Custom</string>
+    <string name="ua_custom_hint">Enter custom User-Agent string…</string>
+    <string name="net_send_referer_title">Send Referer header</string>
+    <string name="net_send_referer_desc">Helps bypass hotlink protection on image hosts</string>
+    <string name="net_max_retries_label">Max retries on failure: %1$d</string>
+    <string name="net_cookies_title">Cookies &amp; session persistence</string>
+    <string name="net_cookies_desc">Share session cookies between requests and Mini Browser</string>
+
+    <string name="settings_section_download_defaults">Download &amp; Storage Defaults</string>
+    <string name="dl_folder_pattern_label">Project subfolder pattern</string>
+    <string name="pattern_page_title">Page title</string>
+    <string name="pattern_domain">Domain</string>
+    <string name="pattern_date_title">Date + Title</string>
+    <string name="pattern_ask_every_time">Ask every time</string>
+    <string name="dl_concurrent_label">Concurrent downloads: %1$d</string>
+    <string name="dl_zip_default_title">Package as ZIP by default</string>
+    <string name="dl_zip_default_desc">Bundle batches into Downloads/ImageGrab/</string>
+    <string name="dl_fgs_title">Background Foreground Service notification</string>
+    <string name="dl_fgs_desc">Keep large batches running reliably when leaving the app</string>
+
+    <string name="settings_section_backup">Backup &amp; Reset</string>
+    <string name="btn_export_settings">Export JSON</string>
+    <string name="btn_import_settings">Import JSON</string>
+    <string name="toast_settings_exported">Settings exported successfully</string>
+    <string name="toast_settings_imported">Settings imported successfully</string>
+    <string name="toast_settings_backup_error">Could not process settings JSON file</string>
+
+    <!-- Sprite Sheet & Strip Splitter -->
+    <string name="sprite_tile_badge">Tile</string>
+    <string name="btn_split_strip">Split strip</string>
+    <string name="splitter_sheet_title">Split Stitched Image</string>
+    <string name="splitter_sheet_desc">Adjust columns and rows to slice a combined strip into individual images.</string>
+    <string name="splitter_auto_detect">Auto-detect</string>
+    <string name="splitter_columns_label">Columns: %1$d</string>
+    <string name="splitter_rows_label">Rows: %1$d</string>
+    <string name="splitter_margin_h_label">Edge inset (H): %1$d%%</string>
+    <string name="splitter_margin_v_label">Edge inset (V): %1$d%%</string>
+    <string name="splitter_apply_btn">Split into %1$d images</string>
+    <string name="splitter_applied_toast">Split into %1$d separate images</string>
+    <string name="meta_crop_region">Crop region</string>
+    <string name="strip_detected_hint">Stitched strip? Tap Split strip below</string>
+
+    <!-- Pagination & Image Error Fallbacks -->
+    <string name="deep_scan_all_pages_title">Scan all gallery pages</string>
+    <string name="deep_scan_all_pages_desc">Automatically follow next-page links to collect every gallery item</string>
+    <string name="deep_scan_max_gallery_pages_label">Max gallery pages: %1$d</string>
+    <string name="scan_index_page_progress">Scanning gallery index: page %1$d / %2$d (%3$d links)</string>
+    <string name="scan_deep_page_item_progress">Page %1$d/%2$d • Item %3$d/%4$d</string>
+    <string name="image_load_failed">Image failed to load</string>
+    <string name="image_tap_retry">Tap to retry</string>
+</resources>
+

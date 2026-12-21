@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ImageGrab</string>
+    <string name="app_tagline">استخراج هوشمند تصاویر و گالری‌های وب</string>
+    <string name="quick_grab_title">شکار سریع</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">استخراج</string>
+    <string name="nav_history">تاریخچه</string>
+    <string name="nav_settings">تنظیمات</string>
+
+    <!-- Home & Input -->
+    <string name="url_input_hint">آدرس صفحه را وارد کنید (https://…)</string>
+    <string name="url_input_label">آدرس صفحه وب</string>
+    <string name="btn_extract">استخراج تصاویر</string>
+    <string name="btn_paste">جای‌گذاری</string>
+    <string name="btn_clear">پاک کردن</string>
+    <string name="btn_mini_browser">مرورگر داخلی</string>
+    <string name="tab_url_mode">لینک</string>
+    <string name="tab_paste_html">چسباندن HTML</string>
+    <string name="html_input_hint">سورس خام HTML صفحه را اینجا بچسبانید…</string>
+    <string name="html_base_url_hint">آدرس پایه (اختیاری، برای لینک‌های نسبی)</string>
+    <string name="btn_parse_html">تحلیل HTML</string>
+    <string name="error_invalid_url">لطفاً یک آدرس وب معتبر وارد کنید (http یا https).</string>
+    <string name="error_empty_html">لطفاً ابتدا کد HTML را وارد کنید.</string>
+    <string name="clipboard_pill_label">لینک شناسایی شد</string>
+    <string name="clipboard_pill_action">شکار فوری</string>
+    <string name="clipboard_dismiss">بستن</string>
+
+    <!-- Extraction Options -->
+    <string name="opt_deep_scan_title">جستجوی عمیق صفحات داخلی</string>
+    <string name="opt_deep_scan_desc">ورود یک‌مرحله‌ای به لینک کارت‌ها برای یافتن تصویر اصلی با کیفیت کامل</string>
+    <string name="opt_resolve_originals_title">حل‌کننده هوشمند آدرس اصلی</string>
+    <string name="opt_resolve_originals_desc">حذف پسوندهای تامبنیل مثل ‎-300x200 و پارامترهای تغییر اندازه</string>
+    <string name="opt_hide_tracking_title">مخفی کردن پیکسل‌های ردیابی</string>
+    <string name="opt_hide_tracking_desc">فیلتر تصاویر کوچک‌تر از ۱۰×۱۰ پیکسل</string>
+    <string name="opt_js_fallback_title">جایگزین خودکار WebView جاوااسکریپت</string>
+    <string name="opt_js_fallback_desc">رندر مخفی صفحات SPA زمانی که HTML ایستا تصویر کمی دارد</string>
+
+    <!-- Scan Progress & Status -->
+    <string name="scan_connecting">در حال دریافت صفحه…</string>
+    <string name="scan_parsing">در حال استخراج آدرس تصاویر…</string>
+    <string name="scan_resolving">در حال یافتن نسخه‌های اصلی و باکیفیت…</string>
+    <string name="scan_deep_progress">اسکن عمیق: %1$d از %2$d صفحه بررسی شد</string>
+    <string name="scan_js_fallback">در حال رندر جاوااسکریپت در پس‌زمینه…</string>
+    <string name="scan_complete_summary">%1$d تصویر یافت شد</string>
+    <string name="scan_cancel">توقف اسکن</string>
+    <string name="scan_error_title">استخراج تصاویر ناموفق بود</string>
+    <string name="scan_empty_title">تصویری پیدا نشد</string>
+    <string name="scan_empty_desc">جستجوی عمیق، مرورگر داخلی یا چسباندن سورس HTML را امتحان کنید.</string>
+    <string name="scan_retry">تلاش مجدد</string>
+    <string name="gallery_detected_banner">گالری شناسایی شد — %1$d صفحه آیتم آماده اسکن عمیق است</string>
+    <string name="btn_open_mini_browser">باز کردن در مرورگر داخلی</string>
+
+    <!-- Gallery & Filters -->
+    <string name="gallery_title">گالری استخراج‌شده</string>
+    <string name="search_images_hint">جستجو در نام فایل یا توضیح…</string>
+    <string name="filter_all">همه</string>
+    <string name="sort_original">ترتیب اصلی</string>
+    <string name="sort_largest">بزرگ‌ترین</string>
+    <string name="sort_smallest">کوچک‌ترین</string>
+    <string name="selection_count">%1$d مورد انتخاب شده</string>
+    <string name="select_all">انتخاب همه</string>
+    <string name="clear_selection">لغو انتخاب</string>
+    <string name="bookmark_add">افزودن به بوکمارک</string>
+    <string name="bookmark_remove">حذف از بوکمارک</string>
+    <string name="btn_download_all">دانلود همه (%1$d)</string>
+    <string name="btn_download_selected">دانلود انتخاب‌شده‌ها (%1$d)</string>
+    <string name="show_tiny_pixels">نمایش پیکسل‌های ریز</string>
+    <string name="hide_tiny_pixels">مخفی کردن ریزها</string>
+    <string name="deep_pair_badge">اصلی</string>
+    <string name="js_badge">JS</string>
+    <string name="resolved_badge">HD</string>
+    <string name="unknown_size">نامشخص</string>
+    <string name="content_desc_image_card">پیش‌نمایش تصویر استخراج‌شده</string>
+    <string name="content_desc_back">بازگشت</string>
+    <string name="content_desc_close">بستن</string>
+
+    <!-- Mini Browser -->
+    <string name="mini_browser_title">مرورگر داخلی</string>
+    <string name="mini_browser_grab_btn">شکار عکس‌های این صفحه</string>
+    <string name="mini_browser_loading">در حال بارگذاری صفحه…</string>
+
+    <!-- Fullscreen Viewer -->
+    <string name="viewer_download_original">دانلود اصلی</string>
+    <string name="viewer_download_preset">دانلود (پریست)</string>
+    <string name="viewer_copy_url">کپی لینک</string>
+    <string name="viewer_share">اشتراک‌گذاری</string>
+    <string name="viewer_open_browser">باز کردن در مرورگر</string>
+    <string name="viewer_metadata">جزئیات</string>
+    <string name="meta_filename">نام فایل</string>
+    <string name="meta_format">فرمت</string>
+    <string name="meta_dimensions">ابعاد</string>
+    <string name="meta_source">منبع</string>
+    <string name="meta_alt">متن جایگزین</string>
+    <string name="meta_url">آدرس تصویر</string>
+    <string name="meta_page_url">صفحه آیتم</string>
+    <string name="toast_url_copied">لینک در کلیپ‌بورد کپی شد</string>
+    <string name="toast_download_started">دانلود آغاز شد</string>
+    <string name="toast_saved_single">ذخیره شد در %1$s</string>
+    <string name="toast_save_failed">خطا در دانلود تصویر</string>
+
+    <!-- Download Config Sheet -->
+    <string name="download_sheet_title">تنظیمات دانلود</string>
+    <string name="download_scope_all">همه موارد نمایان (%1$d)</string>
+    <string name="download_scope_selected">فقط انتخاب‌شده‌ها (%1$d)</string>
+    <string name="project_folder_label">زیرپوشه پروژه</string>
+    <string name="project_name_title_chip">عنوان صفحه</string>
+    <string name="project_name_domain_chip">دامنه سایت</string>
+    <string name="project_name_custom_chip">نام دلخواه</string>
+    <string name="project_name_hint">نام پوشه پروژه</string>
+    <string name="base_folder_label">پوشه پایه</string>
+    <string name="base_folder_default">Pictures/ImageGrab</string>
+    <string name="btn_choose_folder">تغییر پوشه</string>
+    <string name="btn_reset_folder">بازگشت به پیش‌فرض</string>
+    <string name="skip_duplicates_label">رد کردن فایل‌های قبلاً دانلودشده در پروژه</string>
+    <string name="export_zip_label">خروجی فشرده ZIP در Downloads/ImageGrab/</string>
+    <string name="quality_preset_label">پریست کیفیت</string>
+    <string name="quality_original">اصلی</string>
+    <string name="quality_high">بالا (۹۰٪)</string>
+    <string name="quality_medium">متوسط (۷۰٪)</string>
+    <string name="quality_low">پایین (۴۵٪)</string>
+    <string name="max_width_label">حداکثر عرض تصویر</string>
+    <string name="output_format_label">فرمت خروجی</string>
+    <string name="btn_start_download">شروع دانلود</string>
+    <string name="notif_channel_name">دانلودهای ImageGrab</string>
+    <string name="notif_channel_desc">نمایش پیشرفت زنده دانلود گروهی تصاویر</string>
+    <string name="notif_downloading_title">در حال دانلود %1$s</string>
+    <string name="notif_downloading_progress">%1$d از %2$d انجام شد</string>
+    <string name="notif_action_cancel">لغو</string>
+    <string name="notif_complete_title">دانلود کامل شد</string>
+    <string name="notif_complete_body">ذخیره: %1$d • ردشده: %2$d • خطا: %3$d</string>
+    <string name="download_summary_title">گزارش دانلود</string>
+    <string name="download_summary_saved">ذخیره‌شده</string>
+    <string name="download_summary_skipped">ردشده</string>
+    <string name="download_summary_failed">ناموفق</string>
+    <string name="download_failed_section">آیتم‌های ناموفق</string>
+    <string name="btn_retry_failed">تلاش مجدد ناموفق‌ها (%1$d)</string>
+    <string name="btn_done">تأیید</string>
+    <string name="download_in_progress">در حال دانلود %1$d از %2$d…</string>
+    <string name="zip_created_label">فایل ZIP ساخته شد: %1$s</string>
+
+    <!-- History & Bookmarks -->
+    <string name="history_title">تاریخچه و بوکمارک</string>
+    <string name="history_tab_recent">اخیر</string>
+    <string name="history_tab_bookmarks">بوکمارک‌ها</string>
+    <string name="history_empty_title">هنوز سابقه‌ای ثبت نشده</string>
+    <string name="history_empty_desc">گالری‌های استخراج‌شده به‌صورت خودکار برای اسکن مجدد اینجا ذخیره می‌شوند.</string>
+    <string name="bookmarks_empty_title">بوکمارکی وجود ندارد</string>
+    <string name="bookmarks_empty_desc">آیکون نشان‌گذاری را روی هر گالری بزنید تا اینجا سنجاق شود.</string>
+    <string name="history_images_count">%1$d تصویر</string>
+    <string name="history_rescan">اسکن مجدد</string>
+    <string name="history_delete">حذف</string>
+    <string name="history_clear_all">پاک کردن تاریخچه</string>
+    <string name="recent_section_title">اخیر و نشان‌شده‌ها</string>
+    <string name="see_all">مشاهده همه</string>
+
+    <!-- Settings -->
+    <string name="settings_title">تنظیمات</string>
+    <string name="settings_section_style">سبک بصری</string>
+    <string name="style_expressive">پویا (Expressive)</string>
+    <string name="style_expressive_desc">گوشه‌های نرم ۲۴–۲۸dp، سطوح رنگی پرانرژی و دکمه‌های کپسولی</string>
+    <string name="style_minimalist">مینیمال (Minimalist)</string>
+    <string name="style_minimalist_desc">تمرکز کامل بر عکس، خطوط ظریف و فضای سفید آرام</string>
+    <string name="style_oled">سیاه مطلق (OLED)</string>
+    <string name="style_oled_desc">پس‌زمینه واقعی #000000 برای نمایشگرهای AMOLED</string>
+    <string name="settings_section_theme">ظاهر</string>
+    <string name="theme_mode_label">حالت تم</string>
+    <string name="theme_system">سیستم</string>
+    <string name="theme_light">روشن</string>
+    <string name="theme_dark">تیره</string>
+    <string name="dynamic_color_title">رنگ پویا (Material You)</string>
+    <string name="dynamic_color_desc">هماهنگی رنگ‌ها با پس‌زمینه گوشی در اندروید ۱۲ به بالا</string>
+    <string name="dynamic_color_unavailable">در اندروید ۷ تا ۱۱ از پالت فیروزه‌ای عمیق و نعنایی استفاده می‌شود</string>
+    <string name="settings_section_language">زبان برنامه</string>
+    <string name="language_fa">فارسی (RTL • پیش‌فرض)</string>
+    <string name="language_en">English (چپ‌به‌راست • LTR)</string>
+    <string name="settings_section_extraction">پیش‌فرض‌های استخراج</string>
+    <string name="deep_scan_limit_label">سقف صفحات اسکن عمیق: %1$d</string>
+    <string name="deep_scan_workers_label">تعداد کارگر همزمان: %1$d</string>
+    <string name="settings_section_storage">ذخیره‌سازی</string>
+    <string name="settings_about_title">درباره ImageGrab</string>
+    <string name="settings_about_desc">نسخه ۱.۰ • اندروید بومی (Kotlin و Compose)</string>
+
+    <!-- Quick Grab -->
+    <string name="quick_grab_scanning">در حال اسکن لینک اشتراک‌گذاری‌شده…</string>
+    <string name="quick_grab_expand">باز کردن نمای کامل</string>
+    <string name="quick_grab_download_now">دانلود همه (%1$d)</string>
+
+    <!-- Modular Settings -->
+    <string name="settings_reset_section">بازنشانی این بخش</string>
+    <string name="settings_reset_all">بازنشانی همه تنظیمات به پیش‌فرض</string>
+    <string name="settings_reset_all_confirm_title">بازنشانی همه تنظیمات؟</string>
+    <string name="settings_reset_all_confirm_desc">تمامی تنظیمات جستجوی عمیق، موتور استخراج، شبکه، دانلود و ظاهر به حالت پیش‌فرض بازمی‌گردند.</string>
+    <string name="settings_reset_confirm_btn">بازنشانی</string>
+    <string name="settings_cancel_btn">انصراف</string>
+    <string name="settings_section_reset_done">تنظیمات این بخش بازنشانی شد</string>
+    <string name="settings_all_reset_done">همه تنظیمات به پیش‌فرض بازگشت</string>
+
+    <string name="settings_section_deep_scan">جستجوی عمیق گالری (Deep Scan)</string>
+    <string name="deep_scan_mode_label">حالت اسکن</string>
+    <string name="deep_scan_mode_off">همیشه خاموش</string>
+    <string name="deep_scan_mode_auto">تشخیص خودکار</string>
+    <string name="deep_scan_mode_on">همیشه روشن</string>
+    <string name="deep_scan_max_pages_label">حداکثر صفحات برای اسکن: %1$d</string>
+    <string name="deep_scan_timeout_label">زمان انتظار هر درخواست: %1$d ثانیه</string>
+    <string name="deep_scan_delay_label">تأخیر محترمانه بین درخواست‌ها: %1$d میلی‌ثانیه</string>
+    <string name="deep_scan_same_domain_title">فقط همان دامنه</string>
+    <string name="deep_scan_same_domain_desc">نادیده گرفتن لینک‌های خارجی هنگام خزش در گالری</string>
+    <string name="deep_scan_only_img_title">فقط لینک‌های دارای تصویر (&lt;img&gt;)</string>
+    <string name="deep_scan_only_img_desc">عبور از لینک‌های متنی ساده و تمرکز روی کارت‌های تصویری</string>
+    <string name="deep_scan_include_kw_label">کلمات کلیدی مجاز در URL (اختیاری)</string>
+    <string name="deep_scan_include_kw_hint">مثلاً: photo, gallery, item</string>
+    <string name="deep_scan_exclude_kw_label">کلمات کلیدی مستثنی در URL</string>
+    <string name="deep_scan_exclude_kw_hint">مثلاً: login, tag, ads, cart</string>
+    <string name="deep_scan_result_mode_label">نحوه نمایش نتایج</string>
+    <string name="deep_scan_replace_thumb">جایگزینی تامبنیل با اصلی</string>
+    <string name="deep_scan_keep_both">نگه داشتن هر دو</string>
+
+    <string name="settings_section_modules">ماژول‌های موتور استخراج</string>
+    <string name="mod_standard_html_title">HTML استاندارد / متا / CSS</string>
+    <string name="mod_standard_html_desc">تحلیل img، srcset، og:image، JSON-LD و پس‌زمینه‌های CSS</string>
+    <string name="mod_js_wait_label">زمان انتظار رندر جاوااسکریپت: %1$d میلی‌ثانیه</string>
+    <string name="filter_min_width_label">حداقل عرض تصویر: %1$d پیکسل</string>
+    <string name="filter_min_height_label">حداقل ارتفاع تصویر: %1$d پیکسل</string>
+    <string name="filter_no_limit">بدون محدودیت</string>
+
+    <string name="settings_section_network">تنظیمات شبکه و درخواست‌ها</string>
+    <string name="ua_preset_label">پریست User-Agent</string>
+    <string name="ua_mobile_chrome">کروم موبایل</string>
+    <string name="ua_desktop_chrome">کروم دسکتاپ</string>
+    <string name="ua_custom">سفارشی</string>
+    <string name="ua_custom_hint">رشته User-Agent دلخواه را وارد کنید…</string>
+    <string name="net_send_referer_title">ارسال هدر Referer</string>
+    <string name="net_send_referer_desc">کمک به عبور از محدودیت Hotlink در سرورهای تصویر</string>
+    <string name="net_max_retries_label">حداکثر تلاش مجدد در خطا: %1$d</string>
+    <string name="net_cookies_title">نگهداری کوکی‌ها و نشست</string>
+    <string name="net_cookies_desc">اشتراک‌گذاری کوکی‌ها بین درخواست‌ها و مرورگر داخلی</string>
+
+    <string name="settings_section_download_defaults">پیش‌فرض‌های دانلود و ذخیره‌سازی</string>
+    <string name="dl_folder_pattern_label">الگوی نام‌گذاری زیرپوشه پروژه</string>
+    <string name="pattern_page_title">عنوان صفحه</string>
+    <string name="pattern_domain">دامنه</string>
+    <string name="pattern_date_title">تاریخ + عنوان</string>
+    <string name="pattern_ask_every_time">هر بار سؤال شود</string>
+    <string name="dl_concurrent_label">دانلودهای همزمان: %1$d</string>
+    <string name="dl_zip_default_title">بسته‌بندی پیش‌فرض به‌صورت ZIP</string>
+    <string name="dl_zip_default_desc">ذخیره فایل‌های گروهی در Downloads/ImageGrab/</string>
+    <string name="dl_fgs_title">نوتیفیکیشن سرویس پس‌زمینه (Foreground Service)</string>
+    <string name="dl_fgs_desc">ادامه پایدار دانلودهای بزرگ پس از خروج از برنامه</string>
+
+    <string name="settings_section_backup">پشتیبان‌گیری و بازنشانی</string>
+    <string name="btn_export_settings">خروجی JSON</string>
+    <string name="btn_import_settings">ورودی JSON</string>
+    <string name="toast_settings_exported">تنظیمات با موفقیت ذخیره شد</string>
+    <string name="toast_settings_imported">تنظیمات با موفقیت بازیابی شد</string>
+    <string name="toast_settings_backup_error">خطا در خواندن یا ذخیره فایل JSON تنظیمات</string>
+
+    <!-- Sprite Sheet & Strip Splitter -->
+    <string name="sprite_tile_badge">برش</string>
+    <string name="btn_split_strip">برش نوار</string>
+    <string name="splitter_sheet_title">برش تصویر چسبیده</string>
+    <string name="splitter_sheet_desc">تعداد ستون و ردیف را تنظیم کنید تا این نوار به تک‌عکس‌های جداگانه تبدیل شود.</string>
+    <string name="splitter_auto_detect">تشخیص خودکار</string>
+    <string name="splitter_columns_label">تعداد ستون‌ها: %1$d</string>
+    <string name="splitter_rows_label">تعداد ردیف‌ها: %1$d</string>
+    <string name="splitter_margin_h_label">حاشیه افقی: %1$d%%</string>
+    <string name="splitter_margin_v_label">حاشیه عمودی: %1$d%%</string>
+    <string name="splitter_apply_btn">تقسیم به %1$d عکس جداگانه</string>
+    <string name="splitter_applied_toast">به %1$d عکس جداگانه تقسیم شد</string>
+    <string name="meta_crop_region">ناحیه برش</string>
+    <string name="strip_detected_hint">تصویر به‌صورت نوار چسبیده است؟ دکمه «برش نوار» را بزنید</string>
+
+    <!-- Pagination & Image Error Fallbacks -->
+    <string name="deep_scan_all_pages_title">اسکن همه صفحات گالری</string>
+    <string name="deep_scan_all_pages_desc">دنبال کردن خودکار لینک صفحات بعدی برای جمع‌آوری همه آیتم‌های گالری</string>
+    <string name="deep_scan_max_gallery_pages_label">حداکثر صفحات گالری: %1$d</string>
+    <string name="scan_index_page_progress">در حال بررسی فهرست گالری: صفحه %1$d از %2$d (%3$d لینک)</string>
+    <string name="scan_deep_page_item_progress">صفحه %1$d از %2$d • آیتم %3$d از %4$d</string>
+    <string name="image_load_failed">بارگذاری تصویر ناموفق بود</string>
+    <string name="image_tap_retry">برای تلاش مجدد لمس کنید</string>
+</resources>
+
