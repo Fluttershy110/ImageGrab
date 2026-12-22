@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 108 108" role="img" aria-label="ImageGrab app icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#006464" />
+      <stop offset="55%" stop-color="#004D4D" />
+      <stop offset="100%" stop-color="#003535" />
+    </linearGradient>
+    <clipPath id="squircle">
+      <rect x="0" y="0" width="108" height="108" rx="24" ry="24" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect x="0" y="0" width="108" height="108" fill="url(#bg)" />
+    <path fill="#7BD8C2" fill-opacity="0.82" d="M37,26 H70 C73.3,26 76,28.7 76,32 V61 C76,64.3 73.3,67 70,67 H37 C33.7,67 31,64.3 31,61 V32 C31,28.7 33.7,26 37,26 Z" />
+    <path fill="#FFFFFF" d="M30,34 H66 C69.3,34 72,36.7 72,40 V71 C72,74.3 69.3,77 66,77 H30 C26.7,77 24,74.3 24,71 V40 C24,36.7 26.7,34 30,34 Z" />
+    <path fill="#004D4D" d="M31,40 H65 C66.1,40 67,40.9 67,42 V64 C67,65.1 66.1,66 65,66 H31 C29.9,66 29,65.1 29,64 V42 C29,40.9 29.9,40 31,40 Z" />
+    <circle cx="56.5" cy="48.5" r="4" fill="#9DF0EB" />
+    <path fill="#5CE1D8" d="M29,64 L41,50 L50,59 L56,53 L67,64 V64 C67,65.1 66.1,66 65,66 H31 C29.9,66 29,65.1 29,64 Z" />
+    <path fill="#26B3A9" d="M29,64 L41,53 L53,66 H31 C29.9,66 29,65.1 29,64 Z" />
+    <circle cx="69" cy="69" r="15.5" fill="#004D4D" />
+    <circle cx="69" cy="69" r="12.5" fill="#5CE1D8" />
+    <path fill="#003535" d="M66.5,60.5 H71.5 V69.2 L75.6,65.1 L78.8,68.3 L69,78.1 L59.2,68.3 L62.4,65.1 L66.5,69.2 Z" />
+  </g>
+</svg>
