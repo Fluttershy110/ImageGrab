@@ -12,7 +12,7 @@
     <!-- Home & Input -->
     <string name="url_input_hint">Enter page URL (https://…)</string>
     <string name="url_input_label">Web page address</string>
-    <string name="btn_extract">Extract Images</string>
+    <string name="btn_extract">Extract</string>
     <string name="btn_paste">Paste</string>
     <string name="btn_clear">Clear</string>
     <string name="btn_mini_browser">Mini Browser</string>
@@ -183,7 +183,7 @@
     <string name="deep_scan_workers_label">Parallel workers: %1$d</string>
     <string name="settings_section_storage">Storage</string>
     <string name="settings_about_title">About ImageGrab</string>
-    <string name="settings_about_desc">Version 1.0 • Native Android (Kotlin &amp; Compose)</string>
+    <string name="settings_about_desc">Native Android (Kotlin &amp; Compose)</string>
 
     <!-- Quick Grab -->
     <string name="quick_grab_scanning">Scanning shared link…</string>
@@ -286,5 +286,188 @@
     <string name="image_retry_no_referer">Retrying without Referer…</string>
     <string name="image_retry_fallback_thumb">Trying preview thumbnail…</string>
     <string name="download_smart_retry_hint">Smart retry uses 1 connection with longer backoff</string>
+
+    <!-- Unlimited Deep Scan & Background Active Scan -->
+    <string name="deep_scan_unlimited_title">Scan all found links (Unlimited)</string>
+    <string name="deep_scan_unlimited_desc">Follow every discovered gallery item without a fixed cap</string>
+    <string name="gallery_scan_remaining_banner">%1$d of %2$d items not scanned yet — Tap to scan remaining</string>
+    <string name="active_scan_banner_index">Scanning index %1$d/%2$d • %3$d links</string>
+    <string name="active_scan_banner_deep">Deep Scanning %1$d/%2$d</string>
+    <string name="active_scan_banner_generic">Scanning page in background…</string>
+    <string name="active_scan_tap_resume">Tap to view live progress</string>
+
+    <!-- Actionable Diagnostics -->
+    <string name="diag_deep_limit_msg">%1$d items found, only %2$d scanned — capped by Deep Scan Limit</string>
+    <string name="diag_max_pages_msg">Stopped at page %1$d/%2$d (Max Gallery Pages) — more pages may exist</string>
+    <string name="diag_high_errors_msg">%1$d connection/throttle errors — high concurrency or HTTP/2 may be resetting this host</string>
+    <string name="diag_js_off_msg">Only %1$d images found — Auto JS WebView Fallback is currently OFF</string>
+    <string name="diag_referer_403_msg">%1$d HTTP 403 errors — try disabling Send Referer Header for this gallery</string>
+    <string name="diag_slow_delay_msg">Polite delay is set to %1$dms — slowing this batch down</string>
+    <string name="diag_action_scan_all">Scan All Now</string>
+    <string name="diag_action_scan_more">Scan More</string>
+    <string name="diag_action_safe_mode">Safe Mode &amp; Retry</string>
+    <string name="diag_action_run_js">Run JS Scan</string>
+    <string name="diag_action_no_referer">Retry No Referer</string>
+    <string name="diag_action_speed_up">Speed Up</string>
+    <string name="diag_action_open_setting">Open Setting</string>
+
+    <!-- Per-Gallery Dynamic Overrides -->
+    <string name="overrides_sheet_title">This Gallery</string>
+    <string name="overrides_sheet_desc">Tune extraction &amp; network limits for this gallery only without changing global Settings.</string>
+    <string name="overrides_custom_badge">Custom</string>
+    <string name="overrides_http1_safe_title">HTTP/1.1 Safe Mode</string>
+    <string name="overrides_http1_safe_desc">Forces HTTP/1.1 with Connection: close for reset-prone hosts</string>
+    <string name="overrides_apply_gallery">Apply to this gallery</string>
+    <string name="overrides_save_domain">Save for domain</string>
+    <string name="overrides_save_global">Save as global</string>
+    <string name="overrides_reset_global">Reset to global defaults</string>
+    <string name="overrides_saved_global_toast">Saved as global defaults</string>
+    <string name="overrides_saved_domain_toast">Saved profile for %1$s</string>
+    <string name="domain_profile_prompt_msg">Saved custom profile found for %1$s — apply it?</string>
+    <string name="domain_profile_apply_btn">Apply</string>
+
+    <!-- Settings Hub & Battery Banner -->
+    <string name="battery_banner_title">Background downloads may pause</string>
+    <string name="battery_banner_desc">Exempt ImageGrab from battery optimization so large batches finish uninterrupted.</string>
+    <string name="battery_banner_action">Allow</string>
+    <string name="hub_look_feel_title">Look &amp; Feel</string>
+    <string name="hub_look_feel_sub">Styles, color palettes, live preview, dark mode, language</string>
+    <string name="hub_deep_scan_title">Deep Gallery Scan &amp; Pagination</string>
+    <string name="hub_deep_scan_sub">Scan rules, unlimited links, page caps, JS fallback</string>
+    <string name="hub_network_title">Network &amp; Site Profiles</string>
+    <string name="hub_network_sub">Smart domain presets, HTTP/1.1 safe mode, retries, UA</string>
+    <string name="hub_download_title">Download Directory &amp; Naming</string>
+    <string name="hub_download_sub">Base folder, sequential templates, formats, backup</string>
+    <string name="hub_cookies_title">Cookies Manager</string>
+    <string name="hub_cookies_sub">View, copy, import, or clear per-domain cookies</string>
+    <string name="hub_troubleshoot_title">Troubleshooting</string>
+    <string name="hub_troubleshoot_sub">Self-test connection &amp; storage, clear cache, error log</string>
+    <string name="hub_about_title">About &amp; Updates</string>
+    <string name="hub_about_sub">GitHub repository and in-app release updater</string>
+
+    <!-- Look & Feel Sub-page -->
+    <string name="look_preview_label">LIVE PREVIEW</string>
+    <string name="look_preview_title">Sample Gallery Download</string>
+    <string name="look_preview_subtitle">47 / 120 images • WebP • 2.4 MB/s</string>
+    <string name="visual_style_label">Visual Style</string>
+    <string name="palette_picker_title">Color Palette</string>
+    <string name="dynamic_color_label">Dynamic Color</string>
+    <string name="dynamic_color_hint">Match system wallpaper palette on Android 12+</string>
+    <string name="palette_teal">Teal</string>
+    <string name="palette_ocean">Ocean</string>
+    <string name="palette_indigo">Indigo</string>
+    <string name="palette_forest">Forest</string>
+    <string name="palette_coral">Coral</string>
+    <string name="palette_amber">Amber</string>
+    <string name="dark_theme_split_title">Dark Theme</string>
+    <string name="language_label">Language</string>
+    <string name="lang_persian">فارسی (RTL)</string>
+    <string name="lang_english">English (LTR)</string>
+    <string name="btn_cancel">Cancel</string>
+
+    <!-- Sequential Naming Templates -->
+    <string name="naming_template_title">File Naming Template</string>
+    <string name="naming_original">Original filename</string>
+    <string name="naming_sequential">Sequential (001.webp)</string>
+    <string name="naming_project_seq">Project + Sequential</string>
+    <string name="naming_index_original">Index + Original</string>
+    <string name="zero_pad_label">Zero-padding width</string>
+    <string name="zero_pad_auto">Auto</string>
+
+    <!-- Domain-Aware Smart Profiles -->
+    <string name="site_profiles_title">Site Presets &amp; Domain Profiles</string>
+    <string name="site_profile_new">New Profile</string>
+    <string name="site_profile_name_hint">Profile name (e.g. Slow CDN)</string>
+    <string name="site_profile_apply_global">Apply Globally</string>
+    <string name="site_profile_applied_toast">Applied %1$s preset</string>
+    <string name="site_profile_bind_title">Bind selected preset to domain</string>
+    <string name="site_profile_bind_btn">Bind</string>
+    <string name="site_profile_custom">Custom</string>
+    <string name="profile_fast">Fast</string>
+    <string name="profile_balanced">Balanced</string>
+    <string name="profile_cautious">Cautious</string>
+    <string name="profile_persistent">Persistent</string>
+    <string name="smart_profile_active_badge">Active profile: %1$s (%2$s)</string>
+    <string name="smart_profile_change">Change</string>
+    <string name="download_delay_label">Polite delay: %1$dms</string>
+
+    <!-- Multi-URL Batch Queue -->
+    <string name="queue_title">Download Queue</string>
+    <string name="queue_paste_title">Paste Gallery URLs (one per line)</string>
+    <string name="queue_paste_hint">https://example.com/gallery-1\nhttps://example.com/gallery-2</string>
+    <string name="queue_add_btn">Add to Queue</string>
+    <string name="queue_added_toast">Added %1$d URL(s) to queue</string>
+    <string name="queue_recipe_title">Simple Recipe</string>
+    <string name="queue_target_originals">All originals</string>
+    <string name="queue_target_subpages">Follow sub-pages</string>
+    <string name="queue_target_page_only">Page images only</string>
+    <string name="queue_folder_separate">Folder per URL</string>
+    <string name="queue_folder_combined">Combined folder</string>
+    <string name="queue_combined_folder_label">Combined folder name</string>
+    <string name="queue_persistent_retry_title">Persistent Retry</string>
+    <string name="queue_persistent_retry_desc">Multi-round HTTP/1.1 fallback &amp; slow backoff for flaky hosts</string>
+    <string name="queue_start">Start Queue</string>
+    <string name="queue_pause">Pause</string>
+    <string name="queue_resume">Resume</string>
+    <string name="queue_retry_failed">Retry Failed</string>
+    <string name="queue_clear_done">Clear Done</string>
+    <string name="queue_empty_title">Queue is empty</string>
+    <string name="queue_empty_desc">Paste one or more gallery URLs above to process them in sequence.</string>
+    <string name="queue_status_pending">Pending</string>
+    <string name="queue_status_scanning">Scanning…</string>
+    <string name="queue_status_downloading">Downloading %1$d/%2$d (round %3$d)</string>
+    <string name="queue_status_paused">Paused</string>
+    <string name="queue_status_done">Done • %1$d saved</string>
+    <string name="queue_status_failed">Failed: %1$s</string>
+    <string name="queue_move_up">Move up</string>
+    <string name="queue_move_down">Move down</string>
+    <string name="content_desc_delete">Delete</string>
+
+    <!-- Mini Live Status Bar -->
+    <string name="mini_bar_queue_running">Queue %1$d/%2$d running</string>
+    <string name="mini_bar_queue_paused">Queue %1$d/%2$d paused</string>
+    <string name="mini_bar_dl_count">Downloading %1$d/%2$d</string>
+    <string name="mini_bar_scanning_progress">Scanning %1$d/%2$d • %3$d links</string>
+    <string name="mini_bar_tap_open">Tap to open live view</string>
+
+    <!-- Cookies Manager -->
+    <string name="cookies_import_title">Import Domain Cookies</string>
+    <string name="cookies_domain_hint">Domain (e.g. example.com)</string>
+    <string name="cookies_header_hint">Cookie header (key=val; key2=val2)</string>
+    <string name="cookies_import_btn">Import</string>
+    <string name="cookies_clear_all">Clear All</string>
+    <string name="cookies_cleared_all_toast">Cleared all cookies</string>
+    <string name="cookies_imported_toast">Cookies imported</string>
+    <string name="cookies_import_error_toast">Invalid domain or cookie format</string>
+    <string name="cookies_empty">No cookies stored yet. Browse a site in Mini Browser or import above.</string>
+
+    <!-- Troubleshooting -->
+    <string name="troubleshoot_self_test_title">Quick Self-Test</string>
+    <string name="troubleshoot_self_test_desc">Verify HTTPS connectivity and local cache write access.</string>
+    <string name="troubleshoot_run_test_btn">Run Self-Test</string>
+    <string name="troubleshoot_test_ok">All checks passed (Network OK • Storage OK)</string>
+    <string name="troubleshoot_test_issue">Network: %1$s • Storage: %2$s</string>
+    <string name="troubleshoot_clear_cache_btn">Clear Image Cache</string>
+    <string name="troubleshoot_cache_cleared_toast">Image cache cleared</string>
+    <string name="troubleshoot_log_title">Recent Error Log</string>
+    <string name="troubleshoot_log_empty">No errors recorded in this session.</string>
+    <string name="troubleshoot_share_log">Share Log</string>
+
+    <!-- About & GitHub Updater -->
+    <string name="about_version_label">Version %1$s</string>
+    <string name="about_summary">Open-source gallery extractor and resilient batch downloader with Material You styling.</string>
+    <string name="updater_title">GitHub Releases Updater</string>
+    <string name="updater_repo_label">Repository (owner/repo)</string>
+    <string name="updater_open_github">Open GitHub</string>
+    <string name="updater_check_btn">Check Updates</string>
+    <string name="updater_error">Update check failed: %1$s</string>
+    <string name="updater_new_version">Update available: %1$s → %2$s</string>
+    <string name="updater_up_to_date">You are up to date (%1$s)</string>
+    <string name="updater_download_install">Download &amp; Install Update</string>
+    <string name="updater_allow_unknown_sources_toast">Please enable Install Unknown Apps for ImageGrab, then try again.</string>
+    <string name="updater_install_failed_toast">Could not launch package installer</string>
+    <string name="queue_status_cancelled">Cancelled</string>
+    <string name="btn_copy_log">Copy</string>
+    <string name="toast_log_copied">Copied to clipboard</string>
 </resources>
 

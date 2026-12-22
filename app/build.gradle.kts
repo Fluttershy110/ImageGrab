@@ -4,20 +4,30 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
-  alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
 
 android {
-  namespace = "com.example"
+  namespace = "io.github.amirgamet1144.imagegrab"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
+  val appVersionName =
+      (project.findProperty("versionName") as String?)
+          ?.trim()
+          ?.removePrefix("v")
+          ?.removePrefix("V")
+          ?.ifBlank { null }
+          ?: "1.0.0"
+  val appVersionCode =
+      (project.findProperty("versionCode") as String?)?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+          ?: 1
+
   defaultConfig {
-    applicationId = "com.aistudio.imagegrab.kvtqxm"
+    applicationId = "io.github.amirgamet1144.imagegrab"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -68,14 +78,6 @@ android {
     includeInApk = false
     includeInBundle = true
   }
-}
-
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

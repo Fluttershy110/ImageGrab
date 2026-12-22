@@ -12,7 +12,7 @@
     <!-- Home & Input -->
     <string name="url_input_hint">آدرس صفحه را وارد کنید (https://…)</string>
     <string name="url_input_label">آدرس صفحه وب</string>
-    <string name="btn_extract">استخراج تصاویر</string>
+    <string name="btn_extract">استخراج</string>
     <string name="btn_paste">جای‌گذاری</string>
     <string name="btn_clear">پاک کردن</string>
     <string name="btn_mini_browser">مرورگر داخلی</string>
@@ -183,7 +183,7 @@
     <string name="deep_scan_workers_label">تعداد کارگر همزمان: %1$d</string>
     <string name="settings_section_storage">ذخیره‌سازی</string>
     <string name="settings_about_title">درباره ImageGrab</string>
-    <string name="settings_about_desc">نسخه ۱.۰ • اندروید بومی (Kotlin و Compose)</string>
+    <string name="settings_about_desc">اندروید بومی (Kotlin و Compose)</string>
 
     <!-- Quick Grab -->
     <string name="quick_grab_scanning">در حال اسکن لینک اشتراک‌گذاری‌شده…</string>
@@ -286,5 +286,188 @@
     <string name="image_retry_no_referer">تلاش مجدد بدون Referer…</string>
     <string name="image_retry_fallback_thumb">تلاش با پیش‌نمایش پشتیبان…</string>
     <string name="download_smart_retry_hint">تلاش مجدد هوشمند با ۱ اتصال و تأخیر بیشتر</string>
+
+    <!-- Unlimited Deep Scan & Background Active Scan -->
+    <string name="deep_scan_unlimited_title">اسکن همه لینک‌های پیداشده (بدون سقف)</string>
+    <string name="deep_scan_unlimited_desc">بررسی کامل تمامی آیتم‌های شناسایی‌شده بدون محدودیت ثابت</string>
+    <string name="gallery_scan_remaining_banner">%1$d از %2$d آیتم هنوز اسکن نشده — برای اسکن باقی‌مانده لمس کنید</string>
+    <string name="active_scan_banner_index">اسکن فهرست %1$d از %2$d • %3$d لینک</string>
+    <string name="active_scan_banner_deep">در حال اسکن عمیق %1$d از %2$d</string>
+    <string name="active_scan_banner_generic">اسکن در پس‌زمینه ادامه دارد…</string>
+    <string name="active_scan_tap_resume">برای مشاهده پیشرفت لمس کنید</string>
+
+    <!-- Actionable Diagnostics -->
+    <string name="diag_deep_limit_msg">%1$d آیتم پیدا شد، فقط %2$d مورد اسکن شد — سقف اسکن عمیق فعال است</string>
+    <string name="diag_max_pages_msg">توقف در صفحه %1$d از %2$d (حداکثر صفحات گالری) — ممکن است صفحات بیشتری وجود داشته باشد</string>
+    <string name="diag_high_errors_msg">%1$d خطای اتصال/محدودیت — همزمانی بالا یا HTTP/2 ممکن است باعث قطع ارتباط شود</string>
+    <string name="diag_js_off_msg">فقط %1$d تصویر پیدا شد — جایگزین خودکار WebView جاوااسکریپت خاموش است</string>
+    <string name="diag_referer_403_msg">%1$d خطای 403 — خاموش کردن ارسال هدر Referer را امتحان کنید</string>
+    <string name="diag_slow_delay_msg">تأخیر فعلی روی %1$d میلی‌ثانیه است و دانلود را کند می‌کند</string>
+    <string name="diag_action_scan_all">اسکن همه الان</string>
+    <string name="diag_action_scan_more">اسکن صفحات بیشتر</string>
+    <string name="diag_action_safe_mode">حالت امن و تلاش مجدد</string>
+    <string name="diag_action_run_js">اجرای اسکن JS</string>
+    <string name="diag_action_no_referer">تلاش بدون Referer</string>
+    <string name="diag_action_speed_up">افزایش سرعت</string>
+    <string name="diag_action_open_setting">باز کردن تنظیمات</string>
+
+    <!-- Per-Gallery Dynamic Overrides -->
+    <string name="overrides_sheet_title">این گالری</string>
+    <string name="overrides_sheet_desc">تنظیمات استخراج و شبکه را فقط برای همین گالری تغییر دهید بدون اینکه پیش‌فرض‌های سراسری تغییر کنند.</string>
+    <string name="overrides_custom_badge">سفارشی</string>
+    <string name="overrides_http1_safe_title">حالت امن HTTP/1.1</string>
+    <string name="overrides_http1_safe_desc">استفاده اجباری از HTTP/1.1 با Connection: close برای سرورهای ناپایدار</string>
+    <string name="overrides_apply_gallery">اعمال روی این گالری</string>
+    <string name="overrides_save_domain">ذخیره برای این دامنه</string>
+    <string name="overrides_save_global">ذخیره به‌عنوان پیش‌فرض</string>
+    <string name="overrides_reset_global">بازنشانی به پیش‌فرض سراسری</string>
+    <string name="overrides_saved_global_toast">به‌عنوان پیش‌فرض سراسری ذخیره شد</string>
+    <string name="overrides_saved_domain_toast">پروفایل برای %1$s ذخیره شد</string>
+    <string name="domain_profile_prompt_msg">تنظیمات اختصاصی ذخیره‌شده برای %1$s وجود دارد — اعمال شود؟</string>
+    <string name="domain_profile_apply_btn">اعمال</string>
+
+    <!-- Settings Hub & Battery Banner -->
+    <string name="battery_banner_title">احتمال توقف دانلودهای پس‌زمینه</string>
+    <string name="battery_banner_desc">برای اینکه اندروید دانلودهای طولانی را متوقف نکند، ImageGrab را از محدودیت باتری خارج کنید.</string>
+    <string name="battery_banner_action">تنظیم باتری</string>
+    <string name="hub_look_feel_title">ظاهر و احساس</string>
+    <string name="hub_look_feel_sub">سبک‌ها، پالت‌های رنگی، پیش‌نمایش زنده، تم تاریک، زبان</string>
+    <string name="hub_deep_scan_title">اسکن عمیق و صفحه‌بندی</string>
+    <string name="hub_deep_scan_sub">قوانین اسکن، لینک نامحدود، سقف صفحات، JS</string>
+    <string name="hub_network_title">شبکه و پروفایل‌های سایت</string>
+    <string name="hub_network_sub">پروفایل‌های هوشمند دامنه، HTTP/1.1 امن، تلاش مجدد</string>
+    <string name="hub_download_title">پوشه دانلود و نام‌گذاری</string>
+    <string name="hub_download_sub">مسیر ذخیره، نام‌گذاری ترتیبی، فرمت‌ها، پشتیبان‌گیری</string>
+    <string name="hub_cookies_title">مدیریت کوکی‌ها</string>
+    <string name="hub_cookies_sub">مشاهده، کپی، وارد کردن و پاک‌سازی کوکی دامنه‌ها</string>
+    <string name="hub_troubleshoot_title">عیب‌یابی و پشتیبانی</string>
+    <string name="hub_troubleshoot_sub">تست اتصال و حافظه، پاک‌سازی کش، گزارش خطا</string>
+    <string name="hub_about_title">درباره و به‌روزرسانی</string>
+    <string name="hub_about_sub">مخزن گیت‌هاب و به‌روزرسانی مستقیم درون‌برنامه‌ای</string>
+
+    <!-- Look & Feel Sub-page -->
+    <string name="look_preview_label">پیش‌نمایش زنده</string>
+    <string name="look_preview_title">نمونه کارت دانلود گالری</string>
+    <string name="look_preview_subtitle">۴۷ / ۱۲۰ تصویر • WebP • ۲.۴ MB/s</string>
+    <string name="visual_style_label">سبک بصری</string>
+    <string name="palette_picker_title">پالت رنگی</string>
+    <string name="dynamic_color_label">رنگ پویا</string>
+    <string name="dynamic_color_hint">هماهنگی با تصویر زمینه در اندروید ۱۲ و بالاتر</string>
+    <string name="palette_teal">سبزآبی</string>
+    <string name="palette_ocean">اقیانوسی</string>
+    <string name="palette_indigo">نیلی</string>
+    <string name="palette_forest">جنگلی</string>
+    <string name="palette_coral">مرجانی</string>
+    <string name="palette_amber">کهربایی</string>
+    <string name="dark_theme_split_title">تم تاریک</string>
+    <string name="language_label">زبان برنامه</string>
+    <string name="lang_persian">فارسی (راست‌به‌چپ)</string>
+    <string name="lang_english">English (چپ‌به‌راست)</string>
+    <string name="btn_cancel">انصراف</string>
+
+    <!-- Sequential Naming Templates -->
+    <string name="naming_template_title">قالب نام‌گذاری فایل‌ها</string>
+    <string name="naming_original">نام اصلی فایل</string>
+    <string name="naming_sequential">ترتیبی (001.webp)</string>
+    <string name="naming_project_seq">پروژه + ترتیبی</string>
+    <string name="naming_index_original">شماره + نام اصلی</string>
+    <string name="zero_pad_label">تعداد رقم صفرگذاری</string>
+    <string name="zero_pad_auto">خودکار</string>
+
+    <!-- Domain-Aware Smart Profiles -->
+    <string name="site_profiles_title">پروفایل‌های هوشمند سایت و دامنه</string>
+    <string name="site_profile_new">پروفایل جدید</string>
+    <string name="site_profile_name_hint">نام پروفایل (مثلاً سرور کند)</string>
+    <string name="site_profile_apply_global">اعمال سراسری</string>
+    <string name="site_profile_applied_toast">پروفایل %1$s اعمال شد</string>
+    <string name="site_profile_bind_title">اتصال پروفایل انتخاب‌شده به دامنه</string>
+    <string name="site_profile_bind_btn">اتصال</string>
+    <string name="site_profile_custom">سفارشی</string>
+    <string name="profile_fast">سریع</string>
+    <string name="profile_balanced">متعادل</string>
+    <string name="profile_cautious">محتاط</string>
+    <string name="profile_persistent">پایدار</string>
+    <string name="smart_profile_active_badge">پروفایل فعال: %1$s (%2$s)</string>
+    <string name="smart_profile_change">تغییر</string>
+    <string name="download_delay_label">تأخیر مؤدبانه: %1$d میلی‌ثانیه</string>
+
+    <!-- Multi-URL Batch Queue -->
+    <string name="queue_title">صف دانلود چندآدرسی</string>
+    <string name="queue_paste_title">آدرس گالری‌ها را بچسبانید (هر خط یک لینک)</string>
+    <string name="queue_paste_hint">https://example.com/gallery-1\nhttps://example.com/gallery-2</string>
+    <string name="queue_add_btn">افزودن به صف</string>
+    <string name="queue_added_toast">%1$d آدرس به صف اضافه شد</string>
+    <string name="queue_recipe_title">دستور ساده</string>
+    <string name="queue_target_originals">همه تصاویر اصلی</string>
+    <string name="queue_target_subpages">دنبال کردن زیرصفحه‌ها</string>
+    <string name="queue_target_page_only">فقط تصاویر صفحه</string>
+    <string name="queue_folder_separate">پوشه جدا برای هر لینک</string>
+    <string name="queue_folder_combined">یک پوشه ترکیبی</string>
+    <string name="queue_combined_folder_label">نام پوشه ترکیبی</string>
+    <string name="queue_persistent_retry_title">تلاش پایدار</string>
+    <string name="queue_persistent_retry_desc">چند دور تلاش مجدد با HTTP/1.1 و تأخیر بیشتر برای سایت‌های ناپایدار</string>
+    <string name="queue_start">شروع صف</string>
+    <string name="queue_pause">مکث</string>
+    <string name="queue_resume">ادامه</string>
+    <string name="queue_retry_failed">تلاش مجدد ناموفق‌ها</string>
+    <string name="queue_clear_done">پاک‌سازی کامل‌شده‌ها</string>
+    <string name="queue_empty_title">صف خالی است</string>
+    <string name="queue_empty_desc">یک یا چند آدرس گالری بالا وارد کنید تا به ترتیب دانلود شوند.</string>
+    <string name="queue_status_pending">در انتظار</string>
+    <string name="queue_status_scanning">در حال اسکن…</string>
+    <string name="queue_status_downloading">دانلود %1$d از %2$d (دور %3$d)</string>
+    <string name="queue_status_paused">متوقف</string>
+    <string name="queue_status_done">تکمیل • %1$d ذخیره شد</string>
+    <string name="queue_status_failed">خطا: %1$s</string>
+    <string name="queue_move_up">بالا بردن</string>
+    <string name="queue_move_down">پایین آوردن</string>
+    <string name="content_desc_delete">حذف</string>
+
+    <!-- Mini Live Status Bar -->
+    <string name="mini_bar_queue_running">صف %1$d از %2$d در حال اجرا</string>
+    <string name="mini_bar_queue_paused">صف %1$d از %2$d متوقف شده</string>
+    <string name="mini_bar_dl_count">دانلود %1$d از %2$d</string>
+    <string name="mini_bar_scanning_progress">اسکن %1$d از %2$d • %3$d لینک</string>
+    <string name="mini_bar_tap_open">برای مشاهده وضعیت زنده لمس کنید</string>
+
+    <!-- Cookies Manager -->
+    <string name="cookies_import_title">وارد کردن کوکی دامنه</string>
+    <string name="cookies_domain_hint">دامنه (مثلاً example.com)</string>
+    <string name="cookies_header_hint">مقدار کوکی (key=val; key2=val2)</string>
+    <string name="cookies_import_btn">وارد کردن</string>
+    <string name="cookies_clear_all">پاک کردن همه</string>
+    <string name="cookies_cleared_all_toast">همه کوکی‌ها پاک شدند</string>
+    <string name="cookies_imported_toast">کوکی‌ها وارد شدند</string>
+    <string name="cookies_import_error_toast">قالب دامنه یا کوکی نامعتبر است</string>
+    <string name="cookies_empty">هنوز کوکی ذخیره نشده است. با مرورگر داخلی وارد سایت شوید یا بالا وارد کنید.</string>
+
+    <!-- Troubleshooting -->
+    <string name="troubleshoot_self_test_title">تست سریع سیستم</string>
+    <string name="troubleshoot_self_test_desc">بررسی اتصال HTTPS و دسترسی نوشتن در حافظه کش.</string>
+    <string name="troubleshoot_run_test_btn">اجرای تست</string>
+    <string name="troubleshoot_test_ok">همه بررسی‌ها موفق بود (شبکه سالم • حافظه سالم)</string>
+    <string name="troubleshoot_test_issue">شبکه: %1$s • حافظه: %2$s</string>
+    <string name="troubleshoot_clear_cache_btn">پاک‌سازی کش تصاویر</string>
+    <string name="troubleshoot_cache_cleared_toast">کش تصاویر پاک شد</string>
+    <string name="troubleshoot_log_title">گزارش خطاهای اخیر</string>
+    <string name="troubleshoot_log_empty">در این نشست هیچ خطایی ثبت نشده است.</string>
+    <string name="troubleshoot_share_log">اشتراک‌گذاری گزارش</string>
+
+    <!-- About & GitHub Updater -->
+    <string name="about_version_label">نسخه %1$s</string>
+    <string name="about_summary">استخراج‌کننده متن‌باز گالری و دانلودر مقاوم با طراحی Material You.</string>
+    <string name="updater_title">به‌روزرسان گیت‌هاب</string>
+    <string name="updater_repo_label">نام مخزن (owner/repo)</string>
+    <string name="updater_open_github">باز کردن گیت‌هاب</string>
+    <string name="updater_check_btn">بررسی نسخه</string>
+    <string name="updater_error">خطا در بررسی نسخه: %1$s</string>
+    <string name="updater_new_version">نسخه جدید موجود است: %1$s ← %2$s</string>
+    <string name="updater_up_to_date">برنامه به‌روز است (%1$s)</string>
+    <string name="updater_download_install">دانلود و نصب به‌روزرسانی</string>
+    <string name="updater_allow_unknown_sources_toast">لطفاً اجازه نصب از منابع ناشناس را فعال کرده و دوباره تلاش کنید.</string>
+    <string name="updater_install_failed_toast">باز کردن نصب‌کننده اندروید ناموفق بود</string>
+    <string name="queue_status_cancelled">لغو شد</string>
+    <string name="btn_copy_log">کپی</string>
+    <string name="toast_log_copied">در حافظه کپی شد</string>
 </resources>
 
