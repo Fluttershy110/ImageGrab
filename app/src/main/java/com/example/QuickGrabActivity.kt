@@ -116,6 +116,7 @@ class QuickGrabActivity : ComponentActivity() {
                                     skipDuplicates = prefs.skipDuplicates,
                                     exportAsZip = prefs.exportZipByDefault,
                                     concurrentDownloads = prefs.concurrentDownloads,
+                                    downloadDelayMs = prefs.downloadDelayMs,
                                     useForegroundService = prefs.useForegroundService
                                 )
                             )

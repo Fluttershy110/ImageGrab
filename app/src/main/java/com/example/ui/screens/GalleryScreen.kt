@@ -9,6 +9,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,6 +99,7 @@ import com.example.ui.components.DownloadProgressBanner
 import com.example.ui.components.MiniBadge
 import com.example.ui.components.ShimmerImageCard
 import com.example.ui.components.StyledCard
+import com.example.ui.components.bouncyPressScale
 import com.example.ui.theme.LocalStyleTokens
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -397,6 +399,7 @@ fun GalleryScreen(
                                 GalleryImageCard(
                                     image = image,
                                     anySelected = selectedCount > 0,
+                                    modifier = Modifier.animateItem(),
                                     onTap = {
                                         if (selectedCount > 0) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -534,6 +537,7 @@ private fun ScanningContent(
 private fun GalleryImageCard(
     image: ExtractedImage,
     anySelected: Boolean,
+    modifier: Modifier = Modifier,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onToggleCheck: () -> Unit,
@@ -542,6 +546,7 @@ private fun GalleryImageCard(
     val context = LocalContext.current
     val tokens = LocalStyleTokens.current
     val shape = RoundedCornerShape(tokens.imageCardCorner)
+    val interactionSource = remember { MutableInteractionSource() }
     val border = when {
         image.isSelected -> BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
         tokens.showHairlineBorder -> BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outlineVariant)
@@ -560,11 +565,14 @@ private fun GalleryImageCard(
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = border,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .aspectRatio(0.84f)
+            .bouncyPressScale(interactionSource)
             .clip(shape)
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
                 onClick = onTap,
                 onLongClick = onLongPress
             )
@@ -574,14 +582,31 @@ private fun GalleryImageCard(
             var retryNonce by remember(image.id) { mutableIntStateOf(0) }
             var isLoading by remember(image.id, retryNonce) { mutableStateOf(true) }
             var isError by remember(image.id, retryNonce) { mutableStateOf(false) }
+            var errorDetail by remember(image.id, retryNonce) { mutableStateOf<String?>(null) }
 
-            val request = remember(image.previewUrl, image.cropRect, image.referer, retryNonce) {
+            val strategyIndex = retryNonce % 3
+            val hasDistinctFallback = !image.fallbackThumbnailUrl.isNullOrBlank() &&
+                image.fallbackThumbnailUrl != image.previewUrl
+            val targetUrl = when (strategyIndex) {
+                2 -> if (hasDistinctFallback) image.fallbackThumbnailUrl!! else image.url
+                else -> image.previewUrl
+            }
+            val includeReferer = when (strategyIndex) {
+                1 -> false
+                2 -> hasDistinctFallback
+                else -> true
+            }
+
+            val request = remember(targetUrl, image.cropRect, image.referer, retryNonce, includeReferer) {
                 SpriteCropHelper.buildImageRequest(
                     context = context,
-                    imageUrl = image.previewUrl,
-                    cropRect = image.cropRect,
+                    imageUrl = targetUrl,
+                    cropRect = if (strategyIndex == 2 && hasDistinctFallback) null else image.cropRect,
                     referer = image.referer,
-                    isThumbnail = true
+                    isThumbnail = true,
+                    retryNonce = retryNonce,
+                    bypassCache = retryNonce > 0,
+                    includeReferer = includeReferer
                 )
             }
             AsyncImage(
@@ -591,14 +616,17 @@ private fun GalleryImageCard(
                 onLoading = {
                     isLoading = true
                     isError = false
+                    errorDetail = null
                 },
-                onError = {
+                onError = { state ->
                     isLoading = false
                     isError = true
+                    errorDetail = SpriteCropHelper.formatImageLoadError(state.result.throwable)
                 },
                 onSuccess = { state ->
                     isLoading = false
                     isError = false
+                    errorDetail = null
                     if (!image.isSpriteTile) {
                         val dw = state.result.drawable.intrinsicWidth
                         val dh = state.result.drawable.intrinsicHeight
@@ -612,17 +640,36 @@ private fun GalleryImageCard(
             )
 
             if (isLoading && !isError) {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     CircularProgressIndicator(
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(24.dp),
                         color = MaterialTheme.colorScheme.primary
                     )
+                    if (retryNonce > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        val hintRes = when (strategyIndex) {
+                            1 -> R.string.image_retry_no_referer
+                            2 -> if (hasDistinctFallback) R.string.image_retry_fallback_thumb else null
+                            else -> null
+                        }
+                        if (hintRes != null) {
+                            Text(
+                                text = stringResource(hintRes),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -650,6 +697,16 @@ private fun GalleryImageCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (!errorDetail.isNullOrBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = errorDetail!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 

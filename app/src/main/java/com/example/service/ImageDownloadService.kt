@@ -132,12 +132,20 @@ object DownloadCoordinator {
                     }
                 )
             } else {
-                val workers = config.concurrentDownloads.coerceIn(1, 6)
+                val workers = if (config.retryMode) 1 else config.concurrentDownloads.coerceIn(1, 6)
+                val itemDelayMs = if (config.retryMode) {
+                    config.downloadDelayMs.coerceAtLeast(600).toLong()
+                } else {
+                    config.downloadDelayMs.coerceIn(0, 2000).toLong()
+                }
                 val semaphore = Semaphore(workers)
                 coroutineScope {
                     images.mapIndexed { idx, img ->
                         async(Dispatchers.IO) {
                             semaphore.withPermit {
+                                if (itemDelayMs > 0L && idx > 0) {
+                                    kotlinx.coroutines.delay(itemDelayMs)
+                                }
                                 val startFailedSnapshot = synchronized(failed) { failed.toList() }
                                 updateProgress(
                                     DownloadProgressState(
@@ -339,7 +347,7 @@ class ImageDownloadService : Service() {
         completed: Int,
         total: Int
     ) = NotificationCompat.Builder(this, CHANNEL_ID)
-        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setSmallIcon(R.drawable.ic_launcher_monochrome)
         .setContentTitle(getString(R.string.notif_downloading_title, projectName))
         .setContentText(getString(R.string.notif_downloading_progress, completed, total))
         .setProgress(total.coerceAtLeast(1), completed, false)
@@ -355,7 +363,7 @@ class ImageDownloadService : Service() {
 
     private fun postCompleteNotification(saved: Int, skipped: Int, failed: Int) {
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(getString(R.string.notif_complete_title))
             .setContentText(getString(R.string.notif_complete_body, saved, skipped, failed))
             .setAutoCancel(true)

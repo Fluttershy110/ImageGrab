@@ -119,6 +119,7 @@ fun FullscreenViewerScreen(
             ZoomableImage(
                 imageId = img.id,
                 imageUrl = img.url,
+                fallbackThumbnailUrl = img.fallbackThumbnailUrl,
                 referer = img.referer,
                 cropRect = img.cropRect,
                 contentDesc = img.altText.ifBlank { img.filename },
@@ -126,6 +127,9 @@ fun FullscreenViewerScreen(
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(img.url)))
                     }
+                },
+                onDirectDownloadTest = {
+                    onDownloadSingle(img, true)
                 },
                 onDimensionsDetected = { w, h ->
                     if (page == pagerState.currentPage && !img.isSpriteTile && w > 0 && h > 0) {
@@ -361,7 +365,7 @@ fun FullscreenViewerScreen(
                     MetaRow(stringResource(R.string.meta_crop_region), crop.formatLabel())
                 }
                 UrlUtils.formatBytes(currentImage.fileSizeBytes)?.let { sizeStr ->
-                    MetaRow("Size", sizeStr)
+                    MetaRow(stringResource(R.string.meta_file_size), sizeStr)
                 }
                 MetaRow(stringResource(R.string.meta_source), currentImage.sourceType.name)
                 if (currentImage.altText.isNotBlank()) {
@@ -378,26 +382,44 @@ fun FullscreenViewerScreen(
 private fun ZoomableImage(
     imageId: String,
     imageUrl: String,
+    fallbackThumbnailUrl: String?,
     referer: String?,
     cropRect: SpriteCropRect?,
     contentDesc: String,
     onOpenBrowser: () -> Unit,
+    onDirectDownloadTest: suspend () -> SingleDownloadResult,
     onDimensionsDetected: (Int, Int) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var scale by remember(imageId) { mutableFloatStateOf(1f) }
     var offset by remember(imageId) { mutableStateOf(Offset.Zero) }
     var retryNonce by remember(imageId) { mutableIntStateOf(0) }
     var isLoading by remember(imageId, retryNonce) { mutableStateOf(true) }
     var isError by remember(imageId, retryNonce) { mutableStateOf(false) }
+    var errorDetail by remember(imageId, retryNonce) { mutableStateOf<String?>(null) }
+    var directTestStatus by remember(imageId) { mutableStateOf<String?>(null) }
+    var directTesting by remember(imageId) { mutableStateOf(false) }
 
-    val request = remember(imageUrl, cropRect, referer, retryNonce) {
+    val strategyIndex = retryNonce % 3
+    val hasDistinctFallback = !fallbackThumbnailUrl.isNullOrBlank() && fallbackThumbnailUrl != imageUrl
+    val targetUrl = if (strategyIndex == 2 && hasDistinctFallback) fallbackThumbnailUrl!! else imageUrl
+    val includeReferer = when (strategyIndex) {
+        1 -> false
+        2 -> hasDistinctFallback
+        else -> true
+    }
+
+    val request = remember(targetUrl, cropRect, referer, retryNonce, includeReferer) {
         SpriteCropHelper.buildImageRequest(
             context = context,
-            imageUrl = imageUrl,
-            cropRect = cropRect,
+            imageUrl = targetUrl,
+            cropRect = if (strategyIndex == 2 && hasDistinctFallback) null else cropRect,
             referer = referer,
-            isThumbnail = false
+            isThumbnail = false,
+            retryNonce = retryNonce,
+            bypassCache = retryNonce > 0,
+            includeReferer = includeReferer
         )
     }
 
@@ -436,14 +458,17 @@ private fun ZoomableImage(
             onLoading = {
                 isLoading = true
                 isError = false
+                errorDetail = null
             },
-            onError = {
+            onError = { state ->
                 isLoading = false
                 isError = true
+                errorDetail = SpriteCropHelper.formatImageLoadError(state.result.throwable)
             },
             onSuccess = { state ->
                 isLoading = false
                 isError = false
+                errorDetail = null
                 onDimensionsDetected(state.result.drawable.intrinsicWidth, state.result.drawable.intrinsicHeight)
             },
             modifier = Modifier
@@ -457,17 +482,34 @@ private fun ZoomableImage(
         )
 
         if (isLoading && !isError) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(36.dp)
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(36.dp)
+                )
+                val hintRes = when (strategyIndex) {
+                    1 -> R.string.image_retry_no_referer
+                    2 -> if (hasDistinctFallback) R.string.image_retry_fallback_thumb else null
+                    else -> null
+                }
+                if (retryNonce > 0 && hintRes != null) {
+                    Text(
+                        text = stringResource(hintRes),
+                        color = Color.White.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
         }
 
         if (isError) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(24.dp)
             ) {
                 Icon(
@@ -481,6 +523,13 @@ private fun ZoomableImage(
                     color = Color.White,
                     style = MaterialTheme.typography.titleSmall
                 )
+                if (!errorDetail.isNullOrBlank()) {
+                    Text(
+                        text = stringResource(R.string.viewer_error_detail, errorDetail!!),
+                        color = Color.White.copy(alpha = 0.78f),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FilledTonalButton(
                         onClick = { retryNonce++ },
@@ -508,6 +557,48 @@ private fun ZoomableImage(
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.viewer_open_browser))
                     }
+                }
+                FilledTonalButton(
+                    enabled = !directTesting,
+                    onClick = {
+                        directTesting = true
+                        directTestStatus = null
+                        scope.launch {
+                            val result = onDirectDownloadTest()
+                            directTesting = false
+                            directTestStatus = when (result) {
+                                is SingleDownloadResult.Saved -> context.getString(R.string.toast_saved_single, result.displayPath)
+                                is SingleDownloadResult.QueuedDownloadManager -> context.getString(R.string.toast_download_started)
+                                is SingleDownloadResult.Failed -> context.getString(R.string.viewer_error_detail, result.reason)
+                                SingleDownloadResult.SkippedDuplicate -> context.getString(R.string.download_summary_skipped)
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Color.White.copy(alpha = 0.14f),
+                        contentColor = Color.White
+                    )
+                ) {
+                    if (directTesting) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.viewer_direct_download_test))
+                }
+                if (!directTestStatus.isNullOrBlank()) {
+                    Text(
+                        text = directTestStatus!!,
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

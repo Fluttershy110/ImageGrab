@@ -676,7 +676,16 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                 orderIndex = idx
             )
         }
-        DownloadCoordinator.enqueueBatch(context, retryTargets, lastConfig.copy(skipDuplicates = false))
+        DownloadCoordinator.enqueueBatch(
+            context,
+            retryTargets,
+            lastConfig.copy(
+                skipDuplicates = false,
+                concurrentDownloads = 1,
+                downloadDelayMs = lastConfig.downloadDelayMs.coerceAtLeast(600),
+                retryMode = true
+            )
+        )
     }
 
     fun cancelActiveDownload(context: Context) = DownloadCoordinator.cancelActive(context)
@@ -697,6 +706,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             skipDuplicates = false,
             exportAsZip = false,
             concurrentDownloads = prefs.concurrentDownloads,
+            downloadDelayMs = prefs.downloadDelayMs,
             useForegroundService = prefs.useForegroundService
         )
         return downloadEngine.downloadSingleImage(image, config, image.orderIndex)
@@ -752,6 +762,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
     // Download & Storage setters
     fun setProjectSubfolderPattern(pattern: ProjectNameMode) = viewModelScope.launch { prefsRepo.setProjectSubfolderPattern(pattern) }
     fun setConcurrentDownloads(count: Int) = viewModelScope.launch { prefsRepo.setConcurrentDownloads(count) }
+    fun setDownloadDelayMs(delayMs: Int) = viewModelScope.launch { prefsRepo.setDownloadDelayMs(delayMs) }
     fun setDefaultQualityPreset(quality: QualityPreset) = viewModelScope.launch { prefsRepo.setDefaultQualityPreset(quality) }
     fun setDefaultMaxWidth(maxWidth: MaxWidthOption) = viewModelScope.launch { prefsRepo.setDefaultMaxWidth(maxWidth) }
     fun setDefaultOutputFormat(format: OutputFormat) = viewModelScope.launch { prefsRepo.setDefaultOutputFormat(format) }

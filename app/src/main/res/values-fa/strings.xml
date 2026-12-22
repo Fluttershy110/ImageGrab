@@ -91,10 +91,13 @@
     <string name="meta_filename">نام فایل</string>
     <string name="meta_format">فرمت</string>
     <string name="meta_dimensions">ابعاد</string>
+    <string name="meta_file_size">حجم فایل</string>
     <string name="meta_source">منبع</string>
     <string name="meta_alt">متن جایگزین</string>
     <string name="meta_url">آدرس تصویر</string>
     <string name="meta_page_url">صفحه آیتم</string>
+    <string name="viewer_direct_download_test">آزمون دانلود مستقیم</string>
+    <string name="viewer_error_detail">خطا: %1$s</string>
     <string name="toast_url_copied">لینک در کلیپ‌بورد کپی شد</string>
     <string name="toast_download_started">دانلود آغاز شد</string>
     <string name="toast_saved_single">ذخیره شد در %1$s</string>
@@ -173,8 +176,8 @@
     <string name="dynamic_color_desc">هماهنگی رنگ‌ها با پس‌زمینه گوشی در اندروید ۱۲ به بالا</string>
     <string name="dynamic_color_unavailable">در اندروید ۷ تا ۱۱ از پالت فیروزه‌ای عمیق و نعنایی استفاده می‌شود</string>
     <string name="settings_section_language">زبان برنامه</string>
-    <string name="language_fa">فارسی (RTL • پیش‌فرض)</string>
-    <string name="language_en">English (چپ‌به‌راست • LTR)</string>
+    <string name="language_fa">فارسی</string>
+    <string name="language_en">English</string>
     <string name="settings_section_extraction">پیش‌فرض‌های استخراج</string>
     <string name="deep_scan_limit_label">سقف صفحات اسکن عمیق: %1$d</string>
     <string name="deep_scan_workers_label">تعداد کارگر همزمان: %1$d</string>
@@ -244,6 +247,7 @@
     <string name="pattern_date_title">تاریخ + عنوان</string>
     <string name="pattern_ask_every_time">هر بار سؤال شود</string>
     <string name="dl_concurrent_label">دانلودهای همزمان: %1$d</string>
+    <string name="dl_delay_label">تأخیر میان دانلودها: %1$d میلی‌ثانیه</string>
     <string name="dl_zip_default_title">بسته‌بندی پیش‌فرض به‌صورت ZIP</string>
     <string name="dl_zip_default_desc">ذخیره فایل‌های گروهی در Downloads/ImageGrab/</string>
     <string name="dl_fgs_title">نوتیفیکیشن سرویس پس‌زمینه (Foreground Service)</string>
@@ -279,5 +283,8 @@
     <string name="scan_deep_page_item_progress">صفحه %1$d از %2$d • آیتم %3$d از %4$d</string>
     <string name="image_load_failed">بارگذاری تصویر ناموفق بود</string>
     <string name="image_tap_retry">برای تلاش مجدد لمس کنید</string>
+    <string name="image_retry_no_referer">تلاش مجدد بدون Referer…</string>
+    <string name="image_retry_fallback_thumb">تلاش با پیش‌نمایش پشتیبان…</string>
+    <string name="download_smart_retry_hint">تلاش مجدد هوشمند با ۱ اتصال و تأخیر بیشتر</string>
 </resources>
 

@@ -34,11 +34,23 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
             .addInterceptor { chain ->
                 val original = chain.request()
                 val prefs = HttpClientProvider.currentPrefs
+                val urlStr = original.url.toString()
+                HttpClientProvider.syncWebViewCookiesForUrl(urlStr)
+
+                val forceNoReferer = original.header(HEADER_NO_REFERER) == "1"
                 val builder = original.newBuilder()
+                    .removeHeader(HEADER_NO_REFERER)
+
                 if (original.header("User-Agent").isNullOrBlank()) {
                     builder.header("User-Agent", prefs.resolvedUserAgent())
                 }
-                if (!prefs.sendRefererHeader) {
+                if (original.header("Accept").isNullOrBlank()) {
+                    builder.header("Accept", DEFAULT_IMAGE_ACCEPT)
+                }
+                if (original.header("Accept-Language").isNullOrBlank()) {
+                    builder.header("Accept-Language", DEFAULT_ACCEPT_LANGUAGE)
+                }
+                if (!prefs.sendRefererHeader || forceNoReferer) {
                     builder.removeHeader("Referer")
                 }
                 chain.proceed(builder.build())
@@ -67,5 +79,11 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
             }
             .crossfade(true)
             .build()
+    }
+
+    companion object {
+        const val HEADER_NO_REFERER = "X-ImageGrab-No-Referer"
+        const val DEFAULT_IMAGE_ACCEPT = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+        const val DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.9"
     }
 }

@@ -1,5 +1,7 @@
 package com.example.domain.model
 
+import java.util.Locale
+
 enum class VisualStyle {
     EXPRESSIVE,
     MINIMALIST,
@@ -17,8 +19,13 @@ enum class AppLanguage(val tag: String, val isRtl: Boolean) {
     ENGLISH("en", false);
 
     companion object {
+        fun fromSystemLocale(): AppLanguage {
+            val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
+            return if (lang == "fa") PERSIAN else ENGLISH
+        }
+
         fun fromTag(tag: String): AppLanguage =
-            entries.firstOrNull { it.tag.equals(tag, ignoreCase = true) } ?: PERSIAN
+            entries.firstOrNull { it.tag.equals(tag, ignoreCase = true) } ?: fromSystemLocale()
     }
 }
 
@@ -160,7 +167,8 @@ data class ExtractedImage(
     val isSelected: Boolean = false,
     val referer: String? = null,
     val orderIndex: Int = 0,
-    val cropRect: SpriteCropRect? = null
+    val cropRect: SpriteCropRect? = null,
+    val fallbackThumbnailUrl: String? = null
 ) {
     val isSpriteTile: Boolean
         get() = cropRect != null
@@ -209,7 +217,7 @@ data class AppPreferences(
     val visualStyle: VisualStyle = VisualStyle.EXPRESSIVE,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
-    val language: AppLanguage = AppLanguage.PERSIAN,
+    val language: AppLanguage = AppLanguage.fromSystemLocale(),
 
     // Deep Gallery Scan
     val deepScanMode: DeepScanMode = DeepScanMode.AUTO_DETECT,
@@ -245,7 +253,8 @@ data class AppPreferences(
     val baseFolderDisplay: String = "Pictures/ImageGrab",
     val customBaseFolderUri: String? = null,
     val projectSubfolderPattern: ProjectNameMode = ProjectNameMode.PAGE_TITLE,
-    val concurrentDownloads: Int = 3,
+    val concurrentDownloads: Int = 2,
+    val downloadDelayMs: Int = 250,
     val defaultQualityPreset: QualityPreset = QualityPreset.ORIGINAL,
     val defaultMaxWidth: MaxWidthOption = MaxWidthOption.ORIGINAL,
     val defaultOutputFormat: OutputFormat = OutputFormat.ORIGINAL,
@@ -278,8 +287,10 @@ data class DownloadConfig(
     val skipDuplicates: Boolean = true,
     val exportAsZip: Boolean = false,
     val selectedOnly: Boolean = false,
-    val concurrentDownloads: Int = 3,
-    val useForegroundService: Boolean = true
+    val concurrentDownloads: Int = 2,
+    val downloadDelayMs: Int = 250,
+    val useForegroundService: Boolean = true,
+    val retryMode: Boolean = false
 )
 
 data class FailedDownloadItem(

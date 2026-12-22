@@ -72,11 +72,11 @@ val SurfaceContainerHighestDark = Color(0xFF2B3836)
 // OLED Pitch Black true #000000 surfaces
 val OledBackground = Color(0xFF000000)
 val OledSurfaceLowest = Color(0xFF000000)
-val OledSurfaceLow = Color(0xFF0A0F0E)
-val OledSurface = Color(0xFF101716)
-val OledSurfaceHigh = Color(0xFF161F1E)
-val OledSurfaceHighest = Color(0xFF1D2827)
-val OledOutlineVariant = Color(0xFF263331)
+val OledSurfaceLow = Color(0xFF000000)
+val OledSurface = Color(0xFF060606)
+val OledSurfaceHigh = Color(0xFF0A0A0A)
+val OledSurfaceHighest = Color(0xFF0D0D0D)
+val OledOutlineVariant = Color(0xFF1F1F1F)
 
 // Semantic error colors
 val ErrorLight = Color(0xFFBA1A1A)

@@ -91,10 +91,13 @@
     <string name="meta_filename">Filename</string>
     <string name="meta_format">Format</string>
     <string name="meta_dimensions">Dimensions</string>
+    <string name="meta_file_size">File size</string>
     <string name="meta_source">Source</string>
     <string name="meta_alt">Alt text</string>
     <string name="meta_url">Image URL</string>
     <string name="meta_page_url">Item page</string>
+    <string name="viewer_direct_download_test">Direct Download Test</string>
+    <string name="viewer_error_detail">Error: %1$s</string>
     <string name="toast_url_copied">URL copied to clipboard</string>
     <string name="toast_download_started">Download started</string>
     <string name="toast_saved_single">Saved to %1$s</string>
@@ -173,8 +176,8 @@
     <string name="dynamic_color_desc">Adapts palette from your wallpaper on Android 12+</string>
     <string name="dynamic_color_unavailable">Uses Deep Teal &amp; Mint palette on Android 7–11</string>
     <string name="settings_section_language">Language</string>
-    <string name="language_fa">فارسی (Persian • RTL)</string>
-    <string name="language_en">English (LTR)</string>
+    <string name="language_fa">فارسی</string>
+    <string name="language_en">English</string>
     <string name="settings_section_extraction">Extraction Defaults</string>
     <string name="deep_scan_limit_label">Deep Scan page limit: %1$d</string>
     <string name="deep_scan_workers_label">Parallel workers: %1$d</string>
@@ -244,6 +247,7 @@
     <string name="pattern_date_title">Date + Title</string>
     <string name="pattern_ask_every_time">Ask every time</string>
     <string name="dl_concurrent_label">Concurrent downloads: %1$d</string>
+    <string name="dl_delay_label">Delay between downloads: %1$dms</string>
     <string name="dl_zip_default_title">Package as ZIP by default</string>
     <string name="dl_zip_default_desc">Bundle batches into Downloads/ImageGrab/</string>
     <string name="dl_fgs_title">Background Foreground Service notification</string>
@@ -279,5 +283,8 @@
     <string name="scan_deep_page_item_progress">Page %1$d/%2$d • Item %3$d/%4$d</string>
     <string name="image_load_failed">Image failed to load</string>
     <string name="image_tap_retry">Tap to retry</string>
+    <string name="image_retry_no_referer">Retrying without Referer…</string>
+    <string name="image_retry_fallback_thumb">Trying preview thumbnail…</string>
+    <string name="download_smart_retry_hint">Smart retry uses 1 connection with longer backoff</string>
 </resources>
 

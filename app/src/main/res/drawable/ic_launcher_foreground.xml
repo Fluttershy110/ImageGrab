@@ -1,8 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/imagegrab_icon_fg_1797890600545"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Back stacked photo card (strictly inside 66dp safe zone: x=24..84, y=24..84) -->
+    <path
+        android:fillColor="#7BD8C2"
+        android:fillAlpha="0.82"
+        android:pathData="M37,26 H70 C73.3,26 76,28.7 76,32 V61 C76,64.3 73.3,67 70,67 H37 C33.7,67 31,64.3 31,61 V32 C31,28.7 33.7,26 37,26 Z" />
+
+    <!-- Front stacked photo card -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,34 H66 C69.3,34 72,36.7 72,40 V71 C72,74.3 69.3,77 66,77 H30 C26.7,77 24,74.3 24,71 V40 C24,36.7 26.7,34 30,34 Z" />
+
+    <!-- Inner picture frame -->
+    <path
+        android:fillColor="#004D4D"
+        android:pathData="M31,40 H65 C66.1,40 67,40.9 67,42 V64 C67,65.1 66.1,66 65,66 H31 C29.9,66 29,65.1 29,64 V42 C29,40.9 29.9,40 31,40 Z" />
+
+    <!-- Sun circle inside photo -->
+    <path
+        android:fillColor="#9DF0EB"
+        android:pathData="M56.5,48.5 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+
+    <!-- Mountain peaks inside photo -->
+    <path
+        android:fillColor="#5CE1D8"
+        android:pathData="M29,64 L41,50 L50,59 L56,53 L67,64 V64 C67,65.1 66.1,66 65,66 H31 C29.9,66 29,65.1 29,64 Z" />
+
+    <!-- Subtle foreground darker ridge -->
+    <path
+        android:fillColor="#26B3A9"
+        android:pathData="M29,64 L41,53 L53,66 H31 C29.9,66 29,65.1 29,64 Z" />
+
+    <!-- Download badge outer ring (cutout separation from photo card) -->
+    <path
+        android:fillColor="#004D4D"
+        android:pathData="M69,69 m-15.5,0 a15.5,15.5 0 1,0 31,0 a15.5,15.5 0 1,0 -31,0" />
+
+    <!-- Download badge mint circle -->
+    <path
+        android:fillColor="#5CE1D8"
+        android:pathData="M69,69 m-12.5,0 a12.5,12.5 0 1,0 25,0 a12.5,12.5 0 1,0 -25,0" />
+
+    <!-- Bold downward download arrow -->
+    <path
+        android:fillColor="#003535"
+        android:pathData="M66.5,60.5 H71.5 V69.2 L75.6,65.1 L78.8,68.3 L69,78.1 L59.2,68.3 L62.4,65.1 L66.5,69.2 Z" />
+
+</vector>

@@ -62,21 +62,25 @@ class ImageDownloadEngine(
             config.maxWidth != MaxWidthOption.ORIGINAL ||
             config.outputFormat != OutputFormat.ORIGINAL
 
-        // Layer 1: Direct OkHttp Streaming with configured headers, timeout, and retries
+        // Layer 1: Direct OkHttp Streaming with configured headers, timeout, Retry-After, and exponential backoff
         val prefs = HttpClientProvider.currentPrefs
-        val request = HttpClientProvider.buildRequest(
-            url = image.url,
-            referer = image.referer,
-            accept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
-        )
         val okClient = HttpClientProvider.clientForTimeout(prefs.deepScanTimeoutSec)
-        val totalAttempts = prefs.maxRetries.coerceIn(0, 5) + 1
+        val effectiveRetries = if (config.retryMode) maxOf(prefs.maxRetries, 3) else prefs.maxRetries
+        val totalAttempts = effectiveRetries.coerceIn(0, 5) + 1
 
-        var httpAttempt: HttpResult = HttpResult.HttpError(-1, "Network error")
-        for (attempt in 0 until totalAttempts) {
-            httpAttempt = runCatching {
+        suspend fun executeAttempt(includeReferer: Boolean): Pair<HttpResult, String?> {
+            HttpClientProvider.syncWebViewCookiesForUrl(image.url)
+            val request = HttpClientProvider.buildRequest(
+                url = image.url,
+                referer = image.referer,
+                accept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                includeReferer = includeReferer
+            )
+            var retryAfter: String? = null
+            val result = runCatching {
                 okClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
+                        retryAfter = response.header("Retry-After")
                         return@use HttpResult.HttpError(response.code, "HTTP ${response.code}")
                     }
                     val body = response.body ?: return@use HttpResult.HttpError(0, "Empty response")
@@ -116,12 +120,34 @@ class ImageDownloadEngine(
             }.getOrElse { ex ->
                 HttpResult.HttpError(-1, ex.localizedMessage ?: "Network error")
             }
+            return result to retryAfter
+        }
 
+        var httpAttempt: HttpResult = HttpResult.HttpError(-1, "Network error")
+        for (attempt in 0 until totalAttempts) {
+            val (result, retryAfter) = executeAttempt(includeReferer = true)
+            httpAttempt = result
             if (httpAttempt is HttpResult.Success) break
             val code = (httpAttempt as HttpResult.HttpError).code
-            if (code in 400..499 && code != 429) break
+            val isTransient = code in listOf(429, 500, 502, 503, 504, -1)
+            if (!isTransient) break
             if (attempt < totalAttempts - 1) {
-                kotlinx.coroutines.delay(350L * (attempt + 1))
+                kotlinx.coroutines.delay(
+                    HttpClientProvider.exponentialBackoffMs(
+                        attempt = attempt,
+                        retryAfterHeader = retryAfter,
+                        retryMode = config.retryMode
+                    )
+                )
+            }
+        }
+
+        // Layer 3: Auto-fallback once without Referer (and fresh WebView cookies) on 403/429/503
+        if (httpAttempt is HttpResult.HttpError && httpAttempt.code in listOf(403, 429, 503)) {
+            kotlinx.coroutines.delay(if (config.retryMode) 1200L else 450L)
+            val (fallbackRes, _) = executeAttempt(includeReferer = false)
+            if (fallbackRes is HttpResult.Success) {
+                httpAttempt = fallbackRes
             }
         }
 
@@ -169,15 +195,18 @@ class ImageDownloadEngine(
                         suffix++
                     }
                     onProgress(idx, images.size, entryName)
+                    if (idx > 0 && config.downloadDelayMs > 0) {
+                        kotlinx.coroutines.delay(config.downloadDelayMs.coerceIn(0, 2000).toLong())
+                    }
 
-                    val req = HttpClientProvider.buildRequest(
-                        url = img.url,
-                        referer = img.referer,
-                        accept = "image/*,*/*;q=0.8"
-                    )
                     val okClient = HttpClientProvider.clientForTimeout(HttpClientProvider.currentPrefs.deepScanTimeoutSec)
-
-                    val bytes = runCatching {
+                    suspend fun fetchZipBytes(includeReferer: Boolean): Result<ByteArray> = runCatching {
+                        val req = HttpClientProvider.buildRequest(
+                            url = img.url,
+                            referer = img.referer,
+                            accept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                            includeReferer = includeReferer
+                        )
                         okClient.newCall(req).execute().use { res ->
                             if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code}")
                             val raw = res.body?.bytes() ?: throw IllegalStateException("Empty body")
@@ -188,6 +217,15 @@ class ImageDownloadEngine(
                             if (needsTransform) {
                                 processBitmap(raw, config, img.cropRect)?.bytes ?: raw
                             } else raw
+                        }
+                    }
+
+                    var bytes = fetchZipBytes(includeReferer = true)
+                    if (bytes.isFailure) {
+                        val msg = bytes.exceptionOrNull()?.message.orEmpty()
+                        if (msg.contains("403") || msg.contains("429") || msg.contains("503")) {
+                            kotlinx.coroutines.delay(HttpClientProvider.exponentialBackoffMs(0, retryMode = config.retryMode))
+                            bytes = fetchZipBytes(includeReferer = false)
                         }
                     }
 

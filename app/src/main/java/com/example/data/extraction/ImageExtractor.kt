@@ -746,6 +746,8 @@ class ImageExtractor {
             sizeBytes: Long? = null
         ): ExtractedImage {
             val fmt = ImageFormat.fromUrlOrMime(finalUrl, mime)
+            val fallbackThumb = thumbPreviewUrl
+                .takeIf { it.isNotBlank() && !isJunkUrl(it) && it != finalUrl }
             return ExtractedImage(
                 id = UrlUtils.canonicalKey(finalUrl),
                 url = finalUrl,
@@ -761,7 +763,8 @@ class ImageExtractor {
                 sourceType = ImageSourceType.DEEP_SCAN,
                 isDeepScanned = true,
                 referer = itemPageUrl,
-                orderIndex = orderHint
+                orderIndex = orderHint,
+                fallbackThumbnailUrl = fallbackThumb
             )
         }
 
@@ -851,7 +854,8 @@ class ImageExtractor {
         return when (resultMode) {
             DeepScanResultMode.REPLACE_THUMBNAIL -> {
                 val replacedThumbs = deepImages
-                    .map { it.previewUrl.substringBefore('#') }
+                    .flatMap { listOfNotNull(it.previewUrl, it.fallbackThumbnailUrl) }
+                    .map { it.substringBefore('#') }
                     .filter { it.isNotBlank() }
                     .toSet()
                 val replacedPages = deepImages
@@ -891,7 +895,8 @@ class ImageExtractor {
                     fileSizeBytes = existing.fileSizeBytes ?: img.fileSizeBytes,
                     altText = existing.altText.ifBlank { img.altText },
                     isDeepScanned = existing.isDeepScanned || img.isDeepScanned,
-                    isResolvedOriginal = existing.isResolvedOriginal || img.isResolvedOriginal
+                    isResolvedOriginal = existing.isResolvedOriginal || img.isResolvedOriginal,
+                    fallbackThumbnailUrl = existing.fallbackThumbnailUrl ?: img.fallbackThumbnailUrl
                 )
             }
         }

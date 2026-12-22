@@ -60,18 +60,40 @@ object SpriteCropHelper {
         imageUrl: String,
         cropRect: SpriteCropRect?,
         referer: String? = null,
-        isThumbnail: Boolean = true
+        isThumbnail: Boolean = true,
+        retryNonce: Int = 0,
+        bypassCache: Boolean = retryNonce > 0,
+        includeReferer: Boolean = true
     ): ImageRequest {
         val prefs = com.example.data.network.HttpClientProvider.currentPrefs
+        val readCachePolicy = if (bypassCache) {
+            coil.request.CachePolicy.DISABLED
+        } else {
+            coil.request.CachePolicy.ENABLED
+        }
+        val writeCachePolicy = coil.request.CachePolicy.ENABLED
+
         val builder = ImageRequest.Builder(context)
             .data(imageUrl)
             .crossfade(true)
             .addHeader("User-Agent", prefs.resolvedUserAgent())
-            .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-            .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+            .addHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+            .addHeader("Accept-Language", "en-US,en;q=0.9")
+            .memoryCachePolicy(if (bypassCache) coil.request.CachePolicy.DISABLED else coil.request.CachePolicy.ENABLED)
+            .diskCachePolicy(if (bypassCache) coil.request.CachePolicy.WRITE_ONLY else writeCachePolicy)
 
-        if (prefs.sendRefererHeader && !referer.isNullOrBlank()) {
+        if (retryNonce > 0) {
+            builder.setParameter("retry_nonce", retryNonce, memoryCacheKey = "retry_$retryNonce")
+        }
+
+        if (includeReferer && prefs.sendRefererHeader && !referer.isNullOrBlank()) {
             builder.addHeader("Referer", referer)
+        } else if (!includeReferer) {
+            builder.addHeader("X-ImageGrab-No-Referer", "1")
+        }
+
+        if (readCachePolicy == coil.request.CachePolicy.DISABLED) {
+            builder.networkCachePolicy(coil.request.CachePolicy.ENABLED)
         }
 
         if (cropRect != null) {
@@ -85,6 +107,32 @@ object SpriteCropHelper {
             builder.precision(coil.size.Precision.INEXACT)
         }
         return builder.build()
+    }
+
+    /**
+     * Converts a Coil/OkHttp throwable into a concise diagnostic label (e.g. HTTP 403, Timeout, SSL, Decode).
+     */
+    fun formatImageLoadError(throwable: Throwable?): String {
+        if (throwable == null) return "Error"
+        if (throwable is coil.network.HttpException) {
+            return "HTTP ${throwable.response.code}"
+        }
+        val msg = throwable.message.orEmpty()
+        return when {
+            msg.contains("HTTP ", ignoreCase = true) -> {
+                Regex("""HTTP\s+\d{3}""", RegexOption.IGNORE_CASE).find(msg)?.value?.uppercase() ?: "HTTP Error"
+            }
+            throwable is java.net.SocketTimeoutException || msg.contains("timeout", true) -> "Timeout"
+            throwable is javax.net.ssl.SSLException || msg.contains("SSL", true) || msg.contains("cert", true) -> "SSL"
+            throwable is java.net.UnknownHostException -> "DNS"
+            throwable is java.net.ConnectException -> "Connect"
+            msg.contains("decode", true) || msg.contains("bitmap", true) -> "Decode"
+            msg.contains("403") -> "HTTP 403"
+            msg.contains("404") -> "HTTP 404"
+            msg.contains("429") -> "HTTP 429"
+            msg.isNotBlank() -> msg.take(28)
+            else -> throwable.javaClass.simpleName.take(24)
+        }
     }
 
     /**

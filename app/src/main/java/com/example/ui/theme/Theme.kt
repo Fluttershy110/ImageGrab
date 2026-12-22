@@ -178,7 +178,7 @@ private fun styleTokensFor(style: VisualStyle): StyleTokens = when (style) {
         buttonCorner = 999.dp,
         inputCorner = 20.dp,
         showHairlineBorder = true,
-        borderWidth = 0.75.dp,
+        borderWidth = 0.7.dp,
         cardElevation = 0.dp,
         gridSpacing = 10.dp,
         screenPadding = 16.dp
@@ -190,7 +190,7 @@ fun ImageGrabTheme(
     visualStyle: VisualStyle = VisualStyle.EXPRESSIVE,
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     dynamicColor: Boolean = true,
-    language: AppLanguage = AppLanguage.PERSIAN,
+    language: AppLanguage = AppLanguage.fromSystemLocale(),
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()

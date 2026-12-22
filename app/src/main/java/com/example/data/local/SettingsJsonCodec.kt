@@ -61,6 +61,7 @@ object SettingsJsonCodec {
                 put("baseFolderDisplay", prefs.baseFolderDisplay)
                 put("projectSubfolderPattern", prefs.projectSubfolderPattern.name)
                 put("concurrentDownloads", prefs.concurrentDownloads)
+                put("downloadDelayMs", prefs.downloadDelayMs)
                 put("qualityPreset", prefs.defaultQualityPreset.name)
                 put("maxWidth", prefs.defaultMaxWidth.name)
                 put("outputFormat", prefs.defaultOutputFormat.name)
@@ -116,6 +117,7 @@ object SettingsJsonCodec {
                 baseFolderDisplay = dl?.optString("baseFolderDisplay", current.baseFolderDisplay) ?: current.baseFolderDisplay,
                 projectSubfolderPattern = dl?.optEnum("projectSubfolderPattern", current.projectSubfolderPattern) ?: current.projectSubfolderPattern,
                 concurrentDownloads = (dl?.optInt("concurrentDownloads", current.concurrentDownloads) ?: current.concurrentDownloads).coerceIn(1, 6),
+                downloadDelayMs = (dl?.optInt("downloadDelayMs", current.downloadDelayMs) ?: current.downloadDelayMs).coerceIn(0, 2000),
                 defaultQualityPreset = dl?.optEnum("qualityPreset", current.defaultQualityPreset) ?: current.defaultQualityPreset,
                 defaultMaxWidth = dl?.optEnum("maxWidth", current.defaultMaxWidth) ?: current.defaultMaxWidth,
                 defaultOutputFormat = dl?.optEnum("outputFormat", current.defaultOutputFormat) ?: current.defaultOutputFormat,

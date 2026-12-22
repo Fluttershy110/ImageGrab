@@ -565,6 +565,12 @@ fun SettingsScreen(
                         steps = 4,
                         onValueChange = { viewModel.setConcurrentDownloads(it.toInt().coerceIn(1, 6)) }
                     )
+                    SettingSliderRow(
+                        label = stringResource(R.string.dl_delay_label, preferences.downloadDelayMs),
+                        value = preferences.downloadDelayMs.toFloat(),
+                        valueRange = 0f..2000f,
+                        onValueChange = { viewModel.setDownloadDelayMs(((it / 50f).toInt() * 50).coerceIn(0, 2000)) }
+                    )
 
                     Text(stringResource(R.string.quality_preset_label), style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

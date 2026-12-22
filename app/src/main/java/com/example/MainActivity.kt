@@ -14,6 +14,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -244,10 +248,14 @@ private fun ImageGrabRoot(
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (showTopLevelNav && !useRail) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        tonalElevation = 0.dp
+                    ) {
                         destinations.forEach { dest ->
                             val selected = currentRoute == dest.route
                             NavigationBarItem(
@@ -306,28 +314,36 @@ private fun ImageGrabRoot(
                     startDestination = Routes.HOME,
                     modifier = Modifier.weight(1f),
                     enterTransition = {
-                        slideIntoContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Start,
-                            tween(220)
-                        )
+                        val topLevel = setOf(Routes.HOME, Routes.HISTORY, Routes.SETTINGS)
+                        if (initialState.destination.route in topLevel && targetState.destination.route in topLevel) {
+                            fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 18 }
+                        } else {
+                            slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(220)) + fadeIn(tween(180))
+                        }
                     },
                     exitTransition = {
-                        slideOutOfContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Start,
-                            tween(200)
-                        )
+                        val topLevel = setOf(Routes.HOME, Routes.HISTORY, Routes.SETTINGS)
+                        if (initialState.destination.route in topLevel && targetState.destination.route in topLevel) {
+                            fadeOut(tween(160)) + slideOutHorizontally(tween(160)) { -it / 24 }
+                        } else {
+                            slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(200)) + fadeOut(tween(160))
+                        }
                     },
                     popEnterTransition = {
-                        slideIntoContainer(
-                            AnimatedContentTransitionScope.SlideDirection.End,
-                            tween(220)
-                        )
+                        val topLevel = setOf(Routes.HOME, Routes.HISTORY, Routes.SETTINGS)
+                        if (initialState.destination.route in topLevel && targetState.destination.route in topLevel) {
+                            fadeIn(tween(220)) + slideInHorizontally(tween(220)) { -it / 18 }
+                        } else {
+                            slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(220)) + fadeIn(tween(180))
+                        }
                     },
                     popExitTransition = {
-                        slideOutOfContainer(
-                            AnimatedContentTransitionScope.SlideDirection.End,
-                            tween(200)
-                        )
+                        val topLevel = setOf(Routes.HOME, Routes.HISTORY, Routes.SETTINGS)
+                        if (initialState.destination.route in topLevel && targetState.destination.route in topLevel) {
+                            fadeOut(tween(160)) + slideOutHorizontally(tween(160)) { it / 24 }
+                        } else {
+                            slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(200)) + fadeOut(tween(160))
+                        }
                     }
                 ) {
                     composable(Routes.HOME) {

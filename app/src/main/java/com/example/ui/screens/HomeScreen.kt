@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,7 +78,9 @@ import com.example.ui.components.MiniBadge
 import com.example.ui.components.SegmentedTabItem
 import com.example.ui.components.StyledCard
 import com.example.ui.components.TonalSegmentedTabs
+import com.example.ui.components.bouncyPressScale
 import com.example.ui.theme.LocalStyleTokens
+import androidx.compose.runtime.remember
 
 @Composable
 fun HomeScreen(
@@ -248,12 +251,15 @@ fun HomeScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                val extractInteraction = remember { MutableInteractionSource() }
                                 Button(
                                     onClick = onExtractClick,
+                                    interactionSource = extractInteraction,
                                     shape = RoundedCornerShape(tokens.buttonCorner),
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(50.dp)
+                                        .bouncyPressScale(extractInteraction)
                                         .testTag("extract_button")
                                 ) {
                                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))

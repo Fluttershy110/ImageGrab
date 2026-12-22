@@ -383,6 +383,7 @@ fun DownloadConfigSheet(
                             exportAsZip = exportZip,
                             selectedOnly = selectedOnly && selectedCount > 0,
                             concurrentDownloads = preferences.concurrentDownloads,
+                            downloadDelayMs = preferences.downloadDelayMs,
                             useForegroundService = preferences.useForegroundService
                         )
                     )
@@ -458,6 +459,11 @@ fun DownloadSummaryDialog(
                         text = stringResource(R.string.download_failed_section),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.error
+                    )
+                    Text(
+                        text = stringResource(R.string.download_smart_retry_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     state.failedItems.take(8).forEach { failed ->
                         Row(

@@ -75,22 +75,54 @@ object HttpClientProvider {
         referer: String? = null,
         accept: String = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         extraHeaders: Map<String, String> = emptyMap(),
-        headOnly: Boolean = false
+        headOnly: Boolean = false,
+        includeReferer: Boolean = true
     ): Request {
         val prefs = currentPrefs
+        syncWebViewCookiesForUrl(url)
         return Request.Builder()
             .url(url)
             .apply { if (headOnly) head() }
             .header("User-Agent", prefs.resolvedUserAgent())
             .header("Accept", accept)
-            .header("Accept-Language", "fa,en-US;q=0.9,en;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
             .apply {
-                if (prefs.sendRefererHeader && !referer.isNullOrBlank()) {
+                if (includeReferer && prefs.sendRefererHeader && !referer.isNullOrBlank()) {
                     header("Referer", referer)
                 }
                 extraHeaders.forEach { (k, v) -> header(k, v) }
             }
             .build()
+    }
+
+    fun parseRetryAfterMs(headerValue: String?): Long? {
+        val raw = headerValue?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val seconds = raw.toLongOrNull()
+        if (seconds != null && seconds >= 0L) {
+            return (seconds * 1000L).coerceAtMost(20_000L)
+        }
+        return runCatching {
+            val fmt = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
+            val targetMs = fmt.parse(raw)?.time ?: return@runCatching null
+            (targetMs - System.currentTimeMillis()).coerceIn(500L, 20_000L)
+        }.getOrNull()
+    }
+
+    fun exponentialBackoffMs(
+        attempt: Int,
+        retryAfterHeader: String? = null,
+        retryMode: Boolean = false
+    ): Long {
+        val fromHeader = parseRetryAfterMs(retryAfterHeader)
+        val baseSequence = if (retryMode) {
+            listOf(2_000L, 4_000L, 8_000L, 12_000L)
+        } else {
+            listOf(1_000L, 2_000L, 4_000L, 8_000L)
+        }
+        val base = baseSequence[attempt.coerceIn(0, baseSequence.lastIndex)]
+        val jitter = (0L..380L).random()
+        return maxOf(fromHeader ?: 0L, base) + jitter
     }
 
     suspend fun <T> executeWithRetry(
@@ -103,6 +135,7 @@ object HttpClientProvider {
         val totalAttempts = maxRetries.coerceIn(0, 5) + 1
         var lastError: Throwable? = null
         for (attempt in 0 until totalAttempts) {
+            var retryAfterHeader: String? = null
             try {
                 okClient.newCall(request).execute().use { res ->
                     if (res.isSuccessful || res.code == 206) {
@@ -112,12 +145,13 @@ object HttpClientProvider {
                     if (res.code !in listOf(429, 500, 502, 503, 504)) {
                         return null
                     }
+                    retryAfterHeader = res.header("Retry-After")
                 }
             } catch (e: IOException) {
                 lastError = e
             }
             if (attempt < totalAttempts - 1) {
-                delay(350L * (attempt + 1))
+                delay(exponentialBackoffMs(attempt, retryAfterHeader))
             }
         }
         return lastError?.let { null }
@@ -125,6 +159,28 @@ object HttpClientProvider {
 
     fun clearCookies() {
         cookieStore.clear()
+    }
+
+    fun syncWebViewCookiesForUrl(url: String) {
+        if (!currentPrefs.cookiesEnabled) return
+        val httpUrl = url.toHttpUrlOrNull() ?: return
+        runCatching {
+            val cm = android.webkit.CookieManager.getInstance()
+            val candidates = linkedSetOf(
+                url,
+                "${httpUrl.scheme}://${httpUrl.host}/"
+            )
+            val topDomain = httpUrl.topPrivateDomain()
+            if (!topDomain.isNullOrBlank() && topDomain != httpUrl.host) {
+                candidates.add("${httpUrl.scheme}://$topDomain/")
+            }
+            for (candidate in candidates) {
+                val raw = cm.getCookie(candidate)
+                if (!raw.isNullOrBlank()) {
+                    mergeWebViewCookies(candidate, raw)
+                }
+            }
+        }
     }
 
     fun mergeWebViewCookies(url: String, rawCookieHeader: String?) {

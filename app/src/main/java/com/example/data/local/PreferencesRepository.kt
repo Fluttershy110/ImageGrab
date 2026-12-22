@@ -68,6 +68,7 @@ class PreferencesRepository(private val context: Context) {
         val CUSTOM_BASE_FOLDER_URI = stringPreferencesKey("custom_base_folder_uri")
         val PROJECT_SUBFOLDER_PATTERN = stringPreferencesKey("project_subfolder_pattern")
         val CONCURRENT_DOWNLOADS = intPreferencesKey("concurrent_downloads")
+        val DOWNLOAD_DELAY_MS = intPreferencesKey("download_delay_ms")
         val QUALITY_PRESET = stringPreferencesKey("quality_preset")
         val MAX_WIDTH = stringPreferencesKey("max_width")
         val OUTPUT_FORMAT = stringPreferencesKey("output_format")
@@ -83,7 +84,7 @@ class PreferencesRepository(private val context: Context) {
             visualStyle = prefs[Keys.VISUAL_STYLE]?.let { enumOrNull<VisualStyle>(it) } ?: defaults.visualStyle,
             themeMode = prefs[Keys.THEME_MODE]?.let { enumOrNull<ThemeMode>(it) } ?: defaults.themeMode,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: defaults.dynamicColor,
-            language = prefs[Keys.LANGUAGE]?.let { AppLanguage.fromTag(it) } ?: defaults.language,
+            language = prefs[Keys.LANGUAGE]?.let { AppLanguage.fromTag(it) } ?: AppLanguage.fromSystemLocale(),
 
             deepScanMode = prefs[Keys.DEEP_SCAN_MODE]?.let { enumOrNull<DeepScanMode>(it) } ?: defaults.deepScanMode,
             deepScanAllPages = prefs[Keys.DEEP_SCAN_ALL_PAGES] ?: defaults.deepScanAllPages,
@@ -118,7 +119,8 @@ class PreferencesRepository(private val context: Context) {
             customBaseFolderUri = prefs[Keys.CUSTOM_BASE_FOLDER_URI]?.takeIf { it.isNotBlank() },
             projectSubfolderPattern = prefs[Keys.PROJECT_SUBFOLDER_PATTERN]?.let { enumOrNull<ProjectNameMode>(it) }
                 ?: defaults.projectSubfolderPattern,
-            concurrentDownloads = prefs[Keys.CONCURRENT_DOWNLOADS] ?: defaults.concurrentDownloads,
+            concurrentDownloads = (prefs[Keys.CONCURRENT_DOWNLOADS] ?: defaults.concurrentDownloads).coerceIn(1, 6),
+            downloadDelayMs = (prefs[Keys.DOWNLOAD_DELAY_MS] ?: defaults.downloadDelayMs).coerceIn(0, 2000),
             defaultQualityPreset = prefs[Keys.QUALITY_PRESET]?.let { enumOrNull<QualityPreset>(it) }
                 ?: defaults.defaultQualityPreset,
             defaultMaxWidth = prefs[Keys.MAX_WIDTH]?.let { enumOrNull<MaxWidthOption>(it) }
@@ -263,6 +265,10 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.CONCURRENT_DOWNLOADS] = count.coerceIn(1, 6) }
     }
 
+    suspend fun setDownloadDelayMs(delayMs: Int) {
+        context.dataStore.edit { it[Keys.DOWNLOAD_DELAY_MS] = delayMs.coerceIn(0, 2000) }
+    }
+
     suspend fun setDefaultQualityPreset(quality: QualityPreset) {
         context.dataStore.edit { it[Keys.QUALITY_PRESET] = quality.name }
     }
@@ -350,6 +356,7 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.CUSTOM_BASE_FOLDER_URI] = ""
             it[Keys.PROJECT_SUBFOLDER_PATTERN] = defaults.projectSubfolderPattern.name
             it[Keys.CONCURRENT_DOWNLOADS] = defaults.concurrentDownloads
+            it[Keys.DOWNLOAD_DELAY_MS] = defaults.downloadDelayMs
             it[Keys.QUALITY_PRESET] = defaults.defaultQualityPreset.name
             it[Keys.MAX_WIDTH] = defaults.defaultMaxWidth.name
             it[Keys.OUTPUT_FORMAT] = defaults.defaultOutputFormat.name
@@ -401,6 +408,7 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.CUSTOM_BASE_FOLDER_URI] = prefs.customBaseFolderUri.orEmpty()
             it[Keys.PROJECT_SUBFOLDER_PATTERN] = prefs.projectSubfolderPattern.name
             it[Keys.CONCURRENT_DOWNLOADS] = prefs.concurrentDownloads.coerceIn(1, 6)
+            it[Keys.DOWNLOAD_DELAY_MS] = prefs.downloadDelayMs.coerceIn(0, 2000)
             it[Keys.QUALITY_PRESET] = prefs.defaultQualityPreset.name
             it[Keys.MAX_WIDTH] = prefs.defaultMaxWidth.name
             it[Keys.OUTPUT_FORMAT] = prefs.defaultOutputFormat.name
