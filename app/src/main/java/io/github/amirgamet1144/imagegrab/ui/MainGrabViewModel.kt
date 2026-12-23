@@ -17,6 +17,8 @@ import io.github.amirgamet1144.imagegrab.data.extraction.WebViewExtractResult
 import io.github.amirgamet1144.imagegrab.data.local.GalleryHistoryEntity
 import io.github.amirgamet1144.imagegrab.data.local.SettingsJsonCodec
 import io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider
+import io.github.amirgamet1144.imagegrab.util.DiagnosticLogger
+import io.github.amirgamet1144.imagegrab.util.LogCategory
 import io.github.amirgamet1144.imagegrab.domain.model.AppLanguage
 import io.github.amirgamet1144.imagegrab.domain.model.AppPreferences
 import io.github.amirgamet1144.imagegrab.domain.model.BatchQueueRecipe
@@ -114,10 +116,73 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
     val isCurrentBookmarked: StateFlow<Boolean> = _isCurrentBookmarked.asStateFlow()
 
     private var lastDismissedClipboardUrl: String? = null
+    private data class DeepScanCheckpoint(
+        val sourceUrl: String,
+        val pageTitle: String,
+        val usedJs: Boolean,
+        val usedDeep: Boolean,
+        val stoppedAtMaxPages: Boolean,
+        val scannedGalleryPages: Int,
+        val maxGalleryPagesLimit: Int,
+        val baseSkipped: Int,
+        val baseRateLimited: Boolean,
+        val totalGalleryLinks: Int,
+        @Volatile var imagesSnapshot: List<ExtractedImage>,
+        @Volatile var foundAnyDeep: Boolean = false
+    )
+
     private var scanJob: Job? = null
     @Volatile
     private var lastGalleryLinks: List<Pair<String, String>> = emptyList()
     private val scannedGalleryKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    @Volatile
+    private var activeCheckpoint: DeepScanCheckpoint? = null
+    @Volatile
+    private var pausedNetworkGeneration: Long = -1L
+
+    private val _protectedDomains = MutableStateFlow<Set<String>>(emptySet())
+    val protectedDomains: StateFlow<Set<String>> = _protectedDomains.asStateFlow()
+
+    private val _verifiedSessionDomains = MutableStateFlow<Set<String>>(emptySet())
+    val verifiedSessionDomains: StateFlow<Set<String>> = _verifiedSessionDomains.asStateFlow()
+
+    private val _dismissedMiniBrowserTipDomains = MutableStateFlow<Set<String>>(emptySet())
+    val dismissedMiniBrowserTipDomains: StateFlow<Set<String>> = _dismissedMiniBrowserTipDomains.asStateFlow()
+
+    private fun markDomainProtected(rawUrl: String) {
+        val domain = normalizeDomainKey(rawUrl)
+        if (domain.isBlank()) return
+        _verifiedSessionDomains.update { it - domain }
+        _protectedDomains.update { it + domain }
+    }
+
+    fun markDomainSessionVerified(rawUrl: String) {
+        val domain = normalizeDomainKey(rawUrl)
+        if (domain.isBlank()) return
+        _protectedDomains.update { it - domain }
+        _verifiedSessionDomains.update { it + domain }
+        DiagnosticLogger.info(
+            LogCategory.MINIBROWSER,
+            "Verified browser session active for domain=$domain (reusing for crawl/deep scan/thumbnails/downloads)"
+        )
+    }
+
+    fun dismissMiniBrowserTip(rawUrl: String) {
+        val domain = normalizeDomainKey(rawUrl)
+        if (domain.isBlank()) return
+        _dismissedMiniBrowserTipDomains.update { it + domain }
+    }
+
+    fun shouldSuggestMiniBrowser(
+        rawUrl: String,
+        protectedSet: Set<String> = _protectedDomains.value,
+        verifiedSet: Set<String> = _verifiedSessionDomains.value,
+        dismissedSet: Set<String> = _dismissedMiniBrowserTipDomains.value
+    ): Boolean {
+        val domain = normalizeDomainKey(rawUrl)
+        if (domain.isBlank()) return false
+        return domain in protectedSet && domain !in verifiedSet && domain !in dismissedSet
+    }
 
     val domainProfiles: StateFlow<Map<String, GalleryOverrides>> = prefsRepo.domainProfilesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
@@ -182,6 +247,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                 HttpClientProvider.currentPrefs = ov.applyTo(prefs)
                 HttpClientProvider.domainOverrides = domains
                 HttpClientProvider.forceHttp1SafeMode = ov.http1SafeMode == true
+                DiagnosticLogger.verboseDebugEnabled = prefs.verboseDebugLogging
                 val activeUrl = (_scanState.value as? ScanState.Success)?.sourceUrl
                     ?: (_scanState.value as? ScanState.Scanning)?.activeUrl
                     ?: _urlInput.value
@@ -278,7 +344,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             )
         }
         if (scan is ScanState.Success) {
-            if (scan.remainingGalleryLinks > 0) {
+            if (scan.remainingGalleryLinks > 0 && !scan.isPausedCheckpoint) {
                 issues += DiagnosticIssue(
                     id = "deep_scan_limit_hit",
                     type = DiagnosticIssueType.DEEP_SCAN_LIMIT_HIT,
@@ -414,6 +480,10 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             val cached = getCachedGallery(normalized)
             if (cached != null) {
                 scanJob?.cancel()
+                DiagnosticLogger.info(
+                    LogCategory.SCAN,
+                    "Scan cache HIT host=${DiagnosticLogger.safeHost(normalized)} images=${cached.images.size} galleryLinks=${cached.detectedGalleryLinks}"
+                )
                 _scanState.value = cached
                 _filterState.value = _filterState.value.copy(
                     formatFilter = null,
@@ -427,8 +497,18 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        val scanStartMs = System.currentTimeMillis()
+        val activeProfileName = _activeOverrides.value.profileName ?: prefs.deepScanMode.name
+        val scanProxy = HttpClientProvider.resolveProxyForUrl(normalized)
+        val scanProxyLabel = if (scanProxy == null) "Direct" else "Proxy ${scanProxy.type.name} ${scanProxy.host.trim()}:${scanProxy.port}"
+        DiagnosticLogger.info(
+            LogCategory.SCAN,
+            "Scan start host=${DiagnosticLogger.safeHost(normalized)} profile=$activeProfileName deepMode=${prefs.deepScanMode.name} forceRefresh=$forceRefresh proxy=$scanProxyLabel"
+        )
         scannedGalleryKeys.clear()
         lastGalleryLinks = emptyList()
+        activeCheckpoint = null
+        pausedNetworkGeneration = -1L
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             try {
@@ -455,6 +535,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
 
                 val fetchResult = extractor.fetchHtmlWithStatus(normalized, prefs = prefs)
                 if (fetchResult.isRateLimited) {
+                    markDomainProtected(normalized)
                     _scanState.value = ScanState.Error(
                         message = ScanErrorCodes.RATE_LIMITED,
                         targetUrl = normalized,
@@ -488,6 +569,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
 
                     htmlHasChallenge = HeadlessWebViewExtractor.isSecurityChallengeContent(html)
                     if (htmlHasChallenge && workingImages.count { !it.isTrackingPixel } <= 1) {
+                        markDomainProtected(normalized)
                         _scanState.value = ScanState.Error(ScanErrorCodes.SECURITY_VERIFICATION_REQUIRED, normalized)
                         return@launch
                     }
@@ -539,6 +621,20 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                                 activeUrl = normalized,
                                 streamedImages = workingImages
                             )
+                            val cp = DeepScanCheckpoint(
+                                sourceUrl = normalized,
+                                pageTitle = pageTitle,
+                                usedJs = usedJs,
+                                usedDeep = true,
+                                stoppedAtMaxPages = stoppedAtMaxPages,
+                                scannedGalleryPages = scannedIndexPages,
+                                maxGalleryPagesLimit = prefs.deepScanMaxPages,
+                                baseSkipped = skippedGalleryLinks,
+                                baseRateLimited = rateLimitedInScan,
+                                totalGalleryLinks = galleryLinks.size,
+                                imagesSnapshot = workingImages
+                            )
+                            activeCheckpoint = cp
                             val deepBatch = extractor.deepScanGalleryLinksWithStats(
                                 galleryLinks = galleryLinks,
                                 sourceUrl = normalized,
@@ -565,6 +661,8 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                                         } else null
                                     }
                                     if (snapshot != null) {
+                                        cp.imagesSnapshot = snapshot
+                                        cp.foundAnyDeep = true
                                         _scanState.update { cur ->
                                             if (cur is ScanState.Scanning && cur.activeUrl == normalized) {
                                                 cur.copy(
@@ -574,12 +672,15 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                                             } else cur
                                         }
                                     }
+                                },
+                                onItemScanned = { itemUrl ->
+                                    scannedGalleryKeys.add(itemUrl.substringBefore('#'))
                                 }
                             )
+                            activeCheckpoint = null
                             val deepImages = deepBatch.images
                             skippedGalleryLinks += deepBatch.skippedOrBlockedCount
                             if (deepBatch.rateLimited) rateLimitedInScan = true
-                            scannedGalleryKeys.addAll(targetSlice.map { it.first.substringBefore('#') })
                             if (deepImages.isNotEmpty()) {
                                 usedDeep = true
                                 workingImages = extractor.combineDeepScanResults(
@@ -621,6 +722,20 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                                 activeUrl = normalized,
                                 streamedImages = workingImages
                             )
+                            val cp = DeepScanCheckpoint(
+                                sourceUrl = normalized,
+                                pageTitle = pageTitle,
+                                usedJs = usedJs,
+                                usedDeep = true,
+                                stoppedAtMaxPages = stoppedAtMaxPages,
+                                scannedGalleryPages = scannedIndexPages,
+                                maxGalleryPagesLimit = prefs.deepScanMaxPages,
+                                baseSkipped = skippedGalleryLinks,
+                                baseRateLimited = rateLimitedInScan,
+                                totalGalleryLinks = galleryLinks.size,
+                                imagesSnapshot = workingImages
+                            )
+                            activeCheckpoint = cp
                             val deepBatch = extractor.deepScanGalleryLinksWithStats(
                                 galleryLinks = galleryLinks,
                                 sourceUrl = normalized,
@@ -645,6 +760,8 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                                         } else null
                                     }
                                     if (snapshot != null) {
+                                        cp.imagesSnapshot = snapshot
+                                        cp.foundAnyDeep = true
                                         _scanState.update { cur ->
                                             if (cur is ScanState.Scanning && cur.activeUrl == normalized) {
                                                 cur.copy(
@@ -654,12 +771,15 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                                             } else cur
                                         }
                                     }
+                                },
+                                onItemScanned = { itemUrl ->
+                                    scannedGalleryKeys.add(itemUrl.substringBefore('#'))
                                 }
                             )
+                            activeCheckpoint = null
                             val deepImages = deepBatch.images
                             skippedGalleryLinks += deepBatch.skippedOrBlockedCount
                             if (deepBatch.rateLimited) rateLimitedInScan = true
-                            scannedGalleryKeys.addAll(targetSlice.map { it.first.substringBefore('#') })
                             if (deepImages.isNotEmpty()) {
                                 usedDeep = true
                                 workingImages = extractor.combineDeepScanResults(
@@ -702,6 +822,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     HttpClientProvider.syncWebViewCookiesForUrl(normalized)
                     when (jsResult) {
                         is WebViewExtractResult.SecurityChallenge -> {
+                            markDomainProtected(normalized)
                             if (workingImages.none { !it.isTrackingPixel }) {
                                 _scanState.value = ScanState.Error(ScanErrorCodes.SECURITY_VERIFICATION_REQUIRED, normalized)
                                 return@launch
@@ -719,6 +840,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 if (html.isNullOrBlank() && workingImages.isEmpty()) {
+                    markDomainProtected(normalized)
                     _scanState.value = ScanState.Error(fetchResult.errorMessage ?: "FETCH_FAILED", normalized)
                     return@launch
                 }
@@ -726,6 +848,11 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                 val remainingCount = if (galleryLinks.isNotEmpty()) {
                     galleryLinks.count { it.first.substringBefore('#') !in scannedGalleryKeys }
                 } else 0
+                val totalScanMs = (System.currentTimeMillis() - scanStartMs).coerceAtLeast(0L)
+                DiagnosticLogger.info(
+                    LogCategory.SCAN,
+                    "Scan done host=${DiagnosticLogger.safeHost(normalized)} images=${workingImages.size} pagination=${paginationUrls.size} galleryLinks=${galleryLinks.size} skipped=$skippedGalleryLinks remaining=$remainingCount usedJs=$usedJs usedDeep=$usedDeep rateLimited=$rateLimitedInScan elapsed=${totalScanMs}ms"
+                )
                 finishScan(
                     sourceUrl = normalized,
                     pageTitle = pageTitle,
@@ -741,8 +868,17 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     rateLimited = rateLimitedInScan
                 )
             } catch (ce: CancellationException) {
+                DiagnosticLogger.info(
+                    LogCategory.SCAN,
+                    "Scan cancelled host=${DiagnosticLogger.safeHost(normalized)} elapsed=${System.currentTimeMillis() - scanStartMs}ms"
+                )
                 throw ce
             } catch (t: Throwable) {
+                markDomainProtected(normalized)
+                DiagnosticLogger.error(
+                    LogCategory.SCAN,
+                    "Scan error host=${DiagnosticLogger.safeHost(normalized)}: ${t.javaClass.simpleName}: ${t.localizedMessage.orEmpty()}"
+                )
                 _scanState.value = ScanState.Error(t.localizedMessage ?: "EXTRACTION_ERROR", normalized)
             }
         }
@@ -784,11 +920,14 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         pageHtml: String? = null
     ) {
         val jsImages = extractor.fromJsCandidates(candidates, pageUrl, ImageSourceType.MINI_BROWSER)
+        markDomainSessionVerified(pageUrl)
+        activeCheckpoint = null
+        pausedNetworkGeneration = -1L
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             try {
                 val prefs = effectivePreferences()
-                syncHttpClient()
+                syncHttpClient(pageUrl)
                 HttpClientProvider.syncWebViewCookiesForUrl(pageUrl, flushFirst = true)
                 val includeKws = UrlUtils.parseKeywords(prefs.deepScanIncludeKeywords)
                 val excludeKws = UrlUtils.parseKeywords(prefs.deepScanExcludeKeywords)
@@ -888,6 +1027,20 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                         activeUrl = pageUrl,
                         streamedImages = basePageImages
                     )
+                    val cp = DeepScanCheckpoint(
+                        sourceUrl = pageUrl,
+                        pageTitle = resolvedTitle,
+                        usedJs = true,
+                        usedDeep = true,
+                        stoppedAtMaxPages = stoppedAtMaxPages,
+                        scannedGalleryPages = scannedIndexPages,
+                        maxGalleryPagesLimit = prefs.deepScanMaxPages,
+                        baseSkipped = skippedGalleryLinks,
+                        baseRateLimited = false,
+                        totalGalleryLinks = linkedTargets.size,
+                        imagesSnapshot = basePageImages
+                    )
+                    activeCheckpoint = cp
                     val deepBatch = extractor.deepScanGalleryLinksWithStats(
                         galleryLinks = linkedTargets,
                         sourceUrl = pageUrl,
@@ -914,6 +1067,8 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                                 } else null
                             }
                             if (snapshot != null) {
+                                cp.imagesSnapshot = snapshot
+                                cp.foundAnyDeep = true
                                 _scanState.update { cur ->
                                     if (cur is ScanState.Scanning && cur.activeUrl == pageUrl) {
                                         cur.copy(
@@ -923,12 +1078,15 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                                     } else cur
                                 }
                             }
+                        },
+                        onItemScanned = { itemUrl ->
+                            scannedGalleryKeys.add(itemUrl.substringBefore('#'))
                         }
                     )
+                    activeCheckpoint = null
                     val deepImages = deepBatch.images
                     skippedGalleryLinks += deepBatch.skippedOrBlockedCount
                     val rateLimitedMini = deepBatch.rateLimited
-                    scannedGalleryKeys.addAll(targetSlice.map { it.first.substringBefore('#') })
                     if (deepImages.isNotEmpty()) {
                         usedDeep = true
                         workingImages = extractor.combineDeepScanResults(
@@ -1004,8 +1162,13 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         scannedGalleryPages: Int = 0,
         maxGalleryPagesLimit: Int = 0,
         skippedGalleryLinks: Int = 0,
-        rateLimited: Boolean = false
+        rateLimited: Boolean = false,
+        isPausedCheckpoint: Boolean = false,
+        pausedScannedCount: Int = 0
     ) {
+        if (skippedGalleryLinks > 0 || rateLimited) {
+            markDomainProtected(sourceUrl)
+        }
         val successState = ScanState.Success(
             sourceUrl = sourceUrl,
             pageTitle = pageTitle,
@@ -1018,7 +1181,9 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             scannedGalleryPages = scannedGalleryPages,
             maxGalleryPagesLimit = maxGalleryPagesLimit,
             skippedGalleryLinks = skippedGalleryLinks,
-            rateLimited = rateLimited
+            rateLimited = rateLimited,
+            isPausedCheckpoint = isPausedCheckpoint,
+            pausedScannedCount = pausedScannedCount
         )
         _scanState.value = successState
         putCachedGallery(successState)
@@ -1051,13 +1216,31 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         val remaining = lastGalleryLinks.filterNot { it.first.substringBefore('#') in scannedGalleryKeys }
         if (remaining.isEmpty()) return
 
+        // Automatically drop dead sockets & old cooldowns if network/VPN changed while paused
+        val currentGen = HttpClientProvider.networkGeneration
+        if (pausedNetworkGeneration != -1L && pausedNetworkGeneration != currentGen) {
+            HttpClientProvider.evictStaleConnections(reason = "resume_after_network_change")
+            io.github.amirgamet1144.imagegrab.data.network.RateLimitGate.clearAll(reason = "resume_after_network_change")
+            DiagnosticLogger.info(
+                LogCategory.DEEP_SCAN,
+                "Resuming Deep Scan after network/VPN change host=${DiagnosticLogger.safeHost(current.sourceUrl)} remaining=${remaining.size}"
+            )
+        } else {
+            DiagnosticLogger.info(
+                LogCategory.DEEP_SCAN,
+                "Resuming Deep Scan host=${DiagnosticLogger.safeHost(current.sourceUrl)} from item #${lastGalleryLinks.size - remaining.size + 1}/${lastGalleryLinks.size} (remaining=${remaining.size})"
+            )
+        }
+        pausedNetworkGeneration = -1L
+
         val prefs = effectivePreferences().copy(deepScanUnlimited = true)
-        syncHttpClient()
+        syncHttpClient(current.sourceUrl)
         val prevImages = current.images
         val prevTitle = current.pageTitle
         val prevSource = current.sourceUrl
         val prevUsedJs = current.usedJsFallback
         val totalGalleryLinks = lastGalleryLinks.size
+        val alreadyScannedCount = (totalGalleryLinks - remaining.size).coerceAtLeast(0)
 
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
@@ -1066,10 +1249,25 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                 val streamBuffer = prevImages.toMutableList()
                 val streamKeys = streamBuffer.mapTo(mutableSetOf()) { it.url.substringBefore('#') }
                 val baseCount = prevImages.size
+                val cp = DeepScanCheckpoint(
+                    sourceUrl = prevSource,
+                    pageTitle = prevTitle,
+                    usedJs = prevUsedJs,
+                    usedDeep = true,
+                    stoppedAtMaxPages = current.stoppedAtMaxPages,
+                    scannedGalleryPages = current.scannedGalleryPages,
+                    maxGalleryPagesLimit = current.maxGalleryPagesLimit,
+                    baseSkipped = current.skippedGalleryLinks,
+                    baseRateLimited = current.rateLimited,
+                    totalGalleryLinks = totalGalleryLinks,
+                    imagesSnapshot = prevImages,
+                    foundAnyDeep = current.usedDeepScan
+                )
+                activeCheckpoint = cp
                 _scanState.value = ScanState.Scanning(
                     phase = ScanPhase.DEEP_SCANNING,
-                    currentPage = 0,
-                    totalPages = remaining.size,
+                    currentPage = alreadyScannedCount,
+                    totalPages = totalGalleryLinks,
                     foundSoFar = baseCount,
                     activeUrl = prevSource,
                     streamedImages = prevImages
@@ -1078,13 +1276,13 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     galleryLinks = remaining,
                     sourceUrl = prevSource,
                     prefs = prefs,
-                    onProgress = { scanned, total, foundDeep ->
+                    onProgress = { scanned, _, foundDeep ->
                         _scanState.update { cur ->
                             if (cur is ScanState.Scanning && cur.activeUrl == prevSource) {
                                 cur.copy(
                                     phase = ScanPhase.DEEP_SCANNING,
-                                    currentPage = scanned,
-                                    totalPages = total,
+                                    currentPage = alreadyScannedCount + scanned,
+                                    totalPages = totalGalleryLinks,
                                     foundSoFar = maxOf(cur.foundSoFar, baseCount + foundDeep)
                                 )
                             } else cur
@@ -1098,6 +1296,8 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                             } else null
                         }
                         if (snapshot != null) {
+                            cp.imagesSnapshot = snapshot
+                            cp.foundAnyDeep = true
                             _scanState.update { cur ->
                                 if (cur is ScanState.Scanning && cur.activeUrl == prevSource) {
                                     cur.copy(
@@ -1107,10 +1307,13 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                                 } else cur
                             }
                         }
+                    },
+                    onItemScanned = { itemUrl ->
+                        scannedGalleryKeys.add(itemUrl.substringBefore('#'))
                     }
                 )
+                activeCheckpoint = null
                 val deepImages = deepBatch.images
-                scannedGalleryKeys.addAll(remaining.map { it.first.substringBefore('#') })
                 val merged = if (deepImages.isNotEmpty()) {
                     extractor.combineDeepScanResults(
                         deepImages = deepImages,
@@ -1118,6 +1321,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                         resultMode = prefs.deepScanResultMode
                     )
                 } else prevImages
+                val remainingAfter = lastGalleryLinks.count { it.first.substringBefore('#') !in scannedGalleryKeys }
 
                 finishScan(
                     sourceUrl = prevSource,
@@ -1126,23 +1330,85 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     galleryLinkCount = totalGalleryLinks,
                     usedJs = prevUsedJs,
                     usedDeep = true,
-                    remainingGalleryLinks = 0,
+                    remainingGalleryLinks = remainingAfter,
+                    stoppedAtMaxPages = current.stoppedAtMaxPages,
+                    scannedGalleryPages = current.scannedGalleryPages,
+                    maxGalleryPagesLimit = current.maxGalleryPagesLimit,
                     skippedGalleryLinks = current.skippedGalleryLinks + deepBatch.skippedOrBlockedCount,
-                    rateLimited = current.rateLimited || deepBatch.rateLimited
+                    rateLimited = current.rateLimited || deepBatch.rateLimited,
+                    isPausedCheckpoint = false,
+                    pausedScannedCount = 0
                 )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                activeCheckpoint = null
+                markDomainProtected(prevSource)
                 _scanState.value = ScanState.Error(t.localizedMessage ?: "EXTRACTION_ERROR", prevSource)
             }
         }
     }
 
-    fun cancelScan() {
+    /**
+     * Pauses an active Deep Scan immediately while preserving all found images
+     * and the exact scanned vs. remaining gallery item checkpoint for instant resume.
+     * Returns true if a Gallery checkpoint state is now active.
+     */
+    fun pauseScan(): Boolean {
+        val cp = activeCheckpoint
+        val currentScan = _scanState.value as? ScanState.Scanning
         scanJob?.cancel()
+        scanJob = null
+        activeCheckpoint = null
+
+        if (cp != null && lastGalleryLinks.isNotEmpty()) {
+            pausedNetworkGeneration = HttpClientProvider.networkGeneration
+            val remaining = lastGalleryLinks.count { it.first.substringBefore('#') !in scannedGalleryKeys }
+            val scannedSoFar = (lastGalleryLinks.size - remaining).coerceAtLeast(0)
+            val keptImages = currentScan?.streamedImages?.takeIf { it.size >= cp.imagesSnapshot.size }
+                ?: cp.imagesSnapshot
+            DiagnosticLogger.info(
+                LogCategory.DEEP_SCAN,
+                "Deep Scan paused host=${DiagnosticLogger.safeHost(cp.sourceUrl)} scanned=$scannedSoFar/${lastGalleryLinks.size} remaining=$remaining keptImages=${keptImages.size}"
+            )
+            viewModelScope.launch {
+                finishScan(
+                    sourceUrl = cp.sourceUrl,
+                    pageTitle = cp.pageTitle,
+                    images = keptImages,
+                    galleryLinkCount = lastGalleryLinks.size,
+                    usedJs = cp.usedJs,
+                    usedDeep = cp.usedDeep && cp.foundAnyDeep,
+                    remainingGalleryLinks = remaining,
+                    stoppedAtMaxPages = cp.stoppedAtMaxPages,
+                    scannedGalleryPages = cp.scannedGalleryPages,
+                    maxGalleryPagesLimit = cp.maxGalleryPagesLimit,
+                    skippedGalleryLinks = cp.baseSkipped,
+                    rateLimited = cp.baseRateLimited,
+                    isPausedCheckpoint = remaining > 0,
+                    pausedScannedCount = scannedSoFar
+                )
+            }
+            return true
+        }
+
         if (_scanState.value is ScanState.Scanning) {
             _scanState.value = ScanState.Idle
         }
+        return false
+    }
+
+    fun cancelScan(): Boolean {
+        if (_scanState.value is ScanState.Scanning && activeCheckpoint != null && lastGalleryLinks.isNotEmpty()) {
+            return pauseScan()
+        }
+        scanJob?.cancel()
+        scanJob = null
+        activeCheckpoint = null
+        if (_scanState.value is ScanState.Scanning) {
+            _scanState.value = ScanState.Idle
+        }
+        return false
     }
 
     fun dismissRateLimitError() {
@@ -1260,6 +1526,16 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         val failed = downloadProgress.value.failedItems
         val lastConfig = DownloadCoordinator.pendingConfig ?: return
         if (failed.isEmpty()) return
+        HttpClientProvider.evictStaleConnections(reason = "banner_retry_failed")
+        val clearedHosts = failed.map { it.url }.distinct().count {
+            io.github.amirgamet1144.imagegrab.data.network.RateLimitGate.clearForHost(it, reason = "banner_retry_failed")
+        }
+        if (clearedHosts > 0) {
+            DiagnosticLogger.info(
+                LogCategory.NETWORK,
+                "Cleared local cooldown for $clearedHosts failed host(s) (reason=manual_retry_failed)"
+            )
+        }
         syncHttpClient()
         val retryTargets = failed.mapIndexed { idx, item ->
             val fmt = ImageFormat.fromUrlOrMime(item.url)
@@ -1319,7 +1595,12 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             if (reportedResetImageIds.add(imageId)) changed = true
         }
         if (lower.contains("403")) {
-            if (reported403ImageIds.add(imageId)) changed = true
+            if (reported403ImageIds.add(imageId)) {
+                changed = true
+                val activeUrl = (_scanState.value as? ScanState.Success)?.sourceUrl
+                    ?: (_scanState.value as? ScanState.Scanning)?.activeUrl
+                if (!activeUrl.isNullOrBlank()) markDomainProtected(activeUrl)
+            }
         }
         if (changed) {
             _coilErrorCounts.value = reportedResetImageIds.size to reported403ImageIds.size
@@ -1418,6 +1699,39 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         return domainKey
     }
 
+    fun enableHttp1SafeModeForCurrentDomain(): String? {
+        val sourceUrl = (_scanState.value as? ScanState.Success)?.sourceUrl
+            ?: (_scanState.value as? ScanState.Scanning)?.activeUrl
+            ?: (_scanState.value as? ScanState.Error)?.targetUrl
+            ?: _urlInput.value
+        val domainKey = normalizeDomainKey(sourceUrl)
+        val base = _activeOverrides.value
+        val preservedProxy = base.useProxy
+            ?: domainKey.takeIf { it.isNotBlank() }?.let { domainProfiles.value[it]?.useProxy }
+        val resolved = base.copy(
+            http1SafeMode = true,
+            useProxy = preservedProxy
+        )
+        HttpClientProvider.evictStaleConnections(reason = "banner_http1_safe_mode")
+        if (sourceUrl.isNotBlank() &&
+            io.github.amirgamet1144.imagegrab.data.network.RateLimitGate.clearForHost(sourceUrl, reason = "banner_http1_safe_mode")
+        ) {
+            DiagnosticLogger.info(
+                LogCategory.NETWORK,
+                "Cleared local cooldown for domain=$domainKey (reason=http1_safe_mode_retry)"
+            )
+        }
+        updateActiveOverrides(resolved, bumpReload = true)
+        reportedResetImageIds.clear()
+        _coilErrorCounts.value = 0 to reported403ImageIds.size
+        _dismissedDiagnosticIds.value = _dismissedDiagnosticIds.value - "high_error_rate"
+        if (domainKey.isBlank()) return null
+        viewModelScope.launch {
+            prefsRepo.saveDomainProfile(domainKey, resolved)
+        }
+        return domainKey
+    }
+
     fun acceptPendingDomainProfile() {
         val (_, profile) = _pendingDomainPrompt.value ?: return
         _pendingDomainPrompt.value = null
@@ -1435,6 +1749,18 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             concurrentWorkers = 2,
             requestDelayMs = currentDelay.coerceAtLeast(500)
         )
+        HttpClientProvider.evictStaleConnections(reason = "banner_safe_mode_retry")
+        val activeUrl = (_scanState.value as? ScanState.Success)?.sourceUrl
+            ?: (_scanState.value as? ScanState.Error)?.targetUrl
+            ?: _urlInput.value
+        if (activeUrl.isNotBlank() &&
+            io.github.amirgamet1144.imagegrab.data.network.RateLimitGate.clearForHost(activeUrl, reason = "banner_safe_mode_retry")
+        ) {
+            DiagnosticLogger.info(
+                LogCategory.NETWORK,
+                "Cleared local cooldown for host=${DiagnosticLogger.safeHost(activeUrl)} (reason=safe_mode_retry)"
+            )
+        }
         updateActiveOverrides(next, bumpReload = true)
         reportedResetImageIds.clear()
         _coilErrorCounts.value = 0 to reported403ImageIds.size
@@ -1541,6 +1867,13 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
     fun setFileNamingTemplate(template: FileNamingTemplate) = viewModelScope.launch { prefsRepo.setFileNamingTemplate(template) }
     fun setZeroPadWidth(width: ZeroPadWidth) = viewModelScope.launch { prefsRepo.setZeroPadWidth(width) }
     fun setGithubRepoSlug(slug: String) = viewModelScope.launch { prefsRepo.setGithubRepoSlug(slug) }
+    fun setVerboseDebugLogging(enabled: Boolean) {
+        DiagnosticLogger.verboseDebugEnabled = enabled
+        viewModelScope.launch { prefsRepo.setVerboseDebugLogging(enabled) }
+        if (enabled) {
+            DiagnosticLogger.info(LogCategory.APP, "Verbose debug logging enabled")
+        }
+    }
 
     fun saveCustomSiteProfile(profile: SiteProfilePreset) = viewModelScope.launch {
         prefsRepo.saveCustomSiteProfile(profile)

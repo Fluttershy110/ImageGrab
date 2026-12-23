@@ -55,6 +55,7 @@ fun MiniLiveStatusBar(
     onOpenGallery: () -> Unit,
     onOpenQueue: () -> Unit,
     onToggleQueuePause: () -> Unit,
+    onPauseScan: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val showQueue = queueState.isRunning || queueState.isPaused
@@ -192,6 +193,17 @@ fun MiniLiveStatusBar(
                                 contentDescription = stringResource(
                                     if (queueState.isPaused) R.string.queue_resume else R.string.queue_pause
                                 ),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    } else if (showScan && onPauseScan != null && (scanState as? ScanState.Scanning)?.phase == ScanPhase.DEEP_SCANNING) {
+                        IconButton(
+                            onClick = onPauseScan,
+                            modifier = Modifier.testTag("mini_bar_pause_scan_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Pause,
+                                contentDescription = stringResource(R.string.scan_pause),
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }

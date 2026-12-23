@@ -39,9 +39,12 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -72,8 +75,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,12 +89,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import io.github.amirgamet1144.imagegrab.R
 import io.github.amirgamet1144.imagegrab.data.extraction.SpriteCropHelper
+import io.github.amirgamet1144.imagegrab.data.network.ImageRetryPipeline
+import io.github.amirgamet1144.imagegrab.data.network.ImageRetryResult
+import kotlinx.coroutines.launch
 import io.github.amirgamet1144.imagegrab.domain.model.DiagnosticIssue
 import io.github.amirgamet1144.imagegrab.domain.model.DownloadProgressState
 import io.github.amirgamet1144.imagegrab.domain.model.ExtractedImage
@@ -151,12 +162,22 @@ fun GalleryScreen(
     matchedProfileName: String? = null,
     onDismissRateLimitError: () -> Unit = onBack,
     onApplyCautiousProfile: () -> Unit = {},
-    onOpenNetworkProxySettings: () -> Unit = {}
+    onOpenNetworkProxySettings: () -> Unit = {},
+    onEnableHttp1SafeMode: () -> Unit = {},
+    onRetryFailedItems: () -> Unit = {},
+    onPauseScan: () -> Unit = onCancelScan,
+    suggestMiniBrowser: Boolean = false,
+    onDismissMiniBrowserTip: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
     val tokens = LocalStyleTokens.current
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val retryScope = rememberCoroutineScope()
+    val manualRetryStates = remember(imageReloadEpoch) {
+        mutableStateMapOf<String, ManualRetryCardState>()
+    }
     var showSortMenu by remember { mutableStateOf(false) }
 
     val selectedCount = (scanState as? ScanState.Success)?.images?.count { it.isSelected } ?: 0
@@ -337,6 +358,7 @@ fun GalleryScreen(
                 is ScanState.Scanning -> {
                     ScanningContent(
                         scanState = scanState,
+                        onPause = onPauseScan,
                         onCancel = onCancelScan,
                         bottomPadding = innerPadding.calculateBottomPadding()
                     )
@@ -392,8 +414,140 @@ fun GalleryScreen(
                         onQuickFix = onQuickFixDiagnostic,
                         onOpenSetting = onOpenDiagnosticSetting,
                         onDismiss = onDismissDiagnostic,
+                        onUseCautiousProfile = onApplyCautiousProfile,
+                        onEnableHttp1SafeMode = onEnableHttp1SafeMode,
+                        onRetryFailedItems = onRetryFailedItems,
                         modifier = Modifier.padding(horizontal = tokens.screenPadding, vertical = 4.dp)
                     )
+
+                    AnimatedVisibility(
+                        visible = suggestMiniBrowser,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        StyledCard(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = tokens.screenPadding, vertical = 4.dp)
+                                .testTag("gallery_mini_browser_tip_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Language,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.mini_browser_tip_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = onDismissMiniBrowserTip,
+                                        modifier = Modifier.testTag("gallery_mini_browser_tip_dismiss")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.content_desc_close),
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(R.string.mini_browser_tip_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.88f),
+                                    modifier = Modifier.padding(end = 8.dp)
+                                )
+                                Button(
+                                    onClick = onOpenMiniBrowser,
+                                    shape = RoundedCornerShape(tokens.buttonCorner),
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .height(48.dp)
+                                        .testTag("gallery_mini_browser_tip_action")
+                                ) {
+                                    Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.mini_browser_tip_action),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (scanState.isPausedCheckpoint && scanState.remainingGalleryLinks > 0) {
+                        StyledCard(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = tokens.screenPadding, vertical = 4.dp)
+                                .testTag("gallery_paused_resume_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Pause,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(
+                                            R.string.gallery_paused_resume_banner,
+                                            scanState.pausedScannedCount,
+                                            scanState.detectedGalleryLinks,
+                                            scanState.remainingGalleryLinks
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Button(
+                                    onClick = onScanRemaining,
+                                    shape = RoundedCornerShape(tokens.buttonCorner),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("gallery_resume_remaining_btn")
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.btn_resume_remaining, scanState.remainingGalleryLinks),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     if (scanState.detectedGalleryLinks >= 3 && scanState.remainingGalleryLinks == 0 && diagnostics.none { it.targetSettingKey == "deep_scan_limit" }) {
                         StyledCard(
@@ -463,8 +617,9 @@ fun GalleryScreen(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = stringResource(
-                                            R.string.gallery_skipped_banner,
+                                        text = pluralStringResource(
+                                            R.plurals.gallery_skipped_banner,
+                                            scanState.skippedGalleryLinks,
                                             scanState.images.count { !it.isTrackingPixel },
                                             scanState.skippedGalleryLinks
                                         ),
@@ -563,10 +718,12 @@ fun GalleryScreen(
                                 items = visibleImages,
                                 key = { idx, item -> "${item.id}_${item.cropRect?.cacheKey ?: "full"}_$idx" }
                             ) { idx, image ->
+                                val itemRetryState = manualRetryStates[image.id]
                                 GalleryImageCard(
                                     image = image,
                                     anySelected = selectedCount > 0,
                                     reloadEpoch = imageReloadEpoch,
+                                    retryState = itemRetryState,
                                     modifier = Modifier.animateItem(),
                                     onTap = {
                                         if (selectedCount > 0) {
@@ -585,7 +742,45 @@ fun GalleryScreen(
                                         onToggleSelection(image.id)
                                     },
                                     onSplit = { onSplitImage(image) },
-                                    onLoadError = { errLabel -> onImageLoadError(image.id, errLabel) }
+                                    onLoadError = { errLabel -> onImageLoadError(image.id, errLabel) },
+                                    onManualRetry = {
+                                        val prev = manualRetryStates[image.id]
+                                        if (prev?.isRetrying == true) return@GalleryImageCard
+                                        val nextNonce = (prev?.nonce ?: 0) + 1
+                                        manualRetryStates[image.id] = ManualRetryCardState(
+                                            nonce = nextNonce,
+                                            isRetrying = true,
+                                            memoryCacheKey = null,
+                                            usedUrl = null,
+                                            usedFallbackPreview = false,
+                                            failureReason = null
+                                        )
+                                        retryScope.launch {
+                                            when (val result = ImageRetryPipeline.retryImage(context, image, nextNonce)) {
+                                                is ImageRetryResult.Success -> {
+                                                    manualRetryStates[image.id] = ManualRetryCardState(
+                                                        nonce = nextNonce,
+                                                        isRetrying = false,
+                                                        memoryCacheKey = result.cacheKey,
+                                                        usedUrl = result.usedUrl,
+                                                        usedFallbackPreview = result.usedFallbackPreview,
+                                                        failureReason = null
+                                                    )
+                                                }
+                                                is ImageRetryResult.Failure -> {
+                                                    manualRetryStates[image.id] = ManualRetryCardState(
+                                                        nonce = nextNonce,
+                                                        isRetrying = false,
+                                                        memoryCacheKey = null,
+                                                        usedUrl = null,
+                                                        usedFallbackPreview = false,
+                                                        failureReason = result.shortReason
+                                                    )
+                                                    onImageLoadError(image.id, result.shortReason)
+                                                }
+                                            }
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -608,6 +803,7 @@ fun GalleryScreen(
 @Composable
 private fun ScanningContent(
     scanState: ScanState.Scanning,
+    onPause: () -> Unit,
     onCancel: () -> Unit,
     bottomPadding: androidx.compose.ui.unit.Dp
 ) {
@@ -657,7 +853,24 @@ private fun ScanningContent(
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = onCancel) {
+                    if (scanState.phase == ScanPhase.DEEP_SCANNING) {
+                        TextButton(
+                            onClick = onPause,
+                            modifier = Modifier.testTag("scan_pause_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Pause,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.scan_pause))
+                        }
+                    }
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier.testTag("scan_cancel_button")
+                    ) {
                         Text(stringResource(R.string.scan_cancel))
                     }
                 }
@@ -725,18 +938,29 @@ private fun ScanningContent(
     }
 }
 
+private data class ManualRetryCardState(
+    val nonce: Int = 0,
+    val isRetrying: Boolean = false,
+    val memoryCacheKey: String? = null,
+    val usedUrl: String? = null,
+    val usedFallbackPreview: Boolean = false,
+    val failureReason: String? = null
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryImageCard(
     image: ExtractedImage,
     anySelected: Boolean,
     reloadEpoch: Int = 0,
+    retryState: ManualRetryCardState? = null,
     modifier: Modifier = Modifier,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onToggleCheck: () -> Unit,
     onSplit: () -> Unit,
-    onLoadError: (String) -> Unit = {}
+    onLoadError: (String) -> Unit = {},
+    onManualRetry: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val tokens = LocalStyleTokens.current
@@ -774,71 +998,91 @@ private fun GalleryImageCard(
             .testTag("gallery_image_card")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            var retryNonce by remember(image.id, reloadEpoch) { mutableIntStateOf(0) }
-            var isLoading by remember(image.id, reloadEpoch, retryNonce) { mutableStateOf(true) }
-            var isError by remember(image.id, reloadEpoch, retryNonce) { mutableStateOf(false) }
-            var errorDetail by remember(image.id, reloadEpoch, retryNonce) { mutableStateOf<String?>(null) }
+            val retryNonce = retryState?.nonce ?: 0
+            val isManualRetrying = retryState?.isRetrying == true
+            val cachedKey = retryState?.memoryCacheKey
+            val cachedUrl = retryState?.usedUrl
+            val usedFallbackPreview = retryState?.usedFallbackPreview == true && cachedKey != null
 
-            val strategyIndex = retryNonce % 3
-            val safeFallbackUrl = image.fallbackThumbnailUrl?.takeIf {
-                it.isNotBlank() && it != image.previewUrl
+            var isLoading by remember(image.id, reloadEpoch, retryNonce, cachedKey) {
+                mutableStateOf(!isManualRetrying && cachedKey == null)
             }
-            val hasDistinctFallback = safeFallbackUrl != null
-            val targetUrl = when (strategyIndex) {
-                2 -> safeFallbackUrl ?: image.url
-                else -> image.previewUrl
+            var isError by remember(image.id, reloadEpoch, retryNonce, cachedKey) {
+                mutableStateOf(retryState?.failureReason != null && cachedKey == null && !isManualRetrying)
             }
-            val includeReferer = when (strategyIndex) {
-                1 -> false
-                2 -> hasDistinctFallback
-                else -> true
+            var errorDetail by remember(image.id, reloadEpoch, retryNonce, cachedKey) {
+                mutableStateOf(retryState?.failureReason)
             }
 
-            val request = remember(targetUrl, image.cropRect, image.referer, retryNonce, reloadEpoch, includeReferer) {
-                SpriteCropHelper.buildImageRequest(
-                    context = context,
-                    imageUrl = targetUrl,
-                    cropRect = if (strategyIndex == 2 && hasDistinctFallback) null else image.cropRect,
-                    referer = image.referer,
-                    isThumbnail = true,
-                    retryNonce = retryNonce + (reloadEpoch * 100),
-                    bypassCache = retryNonce > 0 || reloadEpoch > 0,
-                    includeReferer = includeReferer
+            if (!isManualRetrying) {
+                val request = remember(
+                    image.previewUrl,
+                    image.cropRect,
+                    image.referer,
+                    retryNonce,
+                    reloadEpoch,
+                    cachedKey,
+                    cachedUrl
+                ) {
+                    if (cachedKey != null && cachedUrl != null) {
+                        ImageRequest.Builder(context)
+                            .data(cachedUrl)
+                            .memoryCacheKey(cachedKey)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.DISABLED)
+                            .networkCachePolicy(CachePolicy.DISABLED)
+                            .crossfade(true)
+                            .build()
+                    } else {
+                        SpriteCropHelper.buildImageRequest(
+                            context = context,
+                            imageUrl = image.previewUrl,
+                            cropRect = image.cropRect,
+                            referer = image.referer,
+                            isThumbnail = true,
+                            retryNonce = retryNonce + (reloadEpoch * 100),
+                            bypassCache = retryNonce > 0 || reloadEpoch > 0,
+                            includeReferer = true
+                        )
+                    }
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = image.altText.ifBlank { stringResource(R.string.content_desc_image_card) },
+                    contentScale = ContentScale.Crop,
+                    onLoading = {
+                        if (cachedKey == null && retryState?.failureReason == null) {
+                            isLoading = true
+                            isError = false
+                            errorDetail = null
+                        }
+                    },
+                    onError = { state ->
+                        isLoading = false
+                        isError = true
+                        val formatted = retryState?.failureReason
+                            ?: SpriteCropHelper.formatImageLoadError(state.result.throwable)
+                        errorDetail = formatted
+                        onLoadError(formatted)
+                    },
+                    onSuccess = { state ->
+                        isLoading = false
+                        isError = false
+                        errorDetail = null
+                        if (!image.isSpriteTile) {
+                            val dw = state.result.drawable.intrinsicWidth
+                            val dh = state.result.drawable.intrinsicHeight
+                            if (dw > 0 && dh > 0) {
+                                val r = dw.toFloat() / dh.toFloat()
+                                if (r >= 2.6f || r <= 0.36f) detectedStrip = true
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
                 )
             }
-            AsyncImage(
-                model = request,
-                contentDescription = image.altText.ifBlank { stringResource(R.string.content_desc_image_card) },
-                contentScale = ContentScale.Crop,
-                onLoading = {
-                    isLoading = true
-                    isError = false
-                    errorDetail = null
-                },
-                onError = { state ->
-                    isLoading = false
-                    isError = true
-                    val formatted = SpriteCropHelper.formatImageLoadError(state.result.throwable)
-                    errorDetail = formatted
-                    onLoadError(formatted)
-                },
-                onSuccess = { state ->
-                    isLoading = false
-                    isError = false
-                    errorDetail = null
-                    if (!image.isSpriteTile) {
-                        val dw = state.result.drawable.intrinsicWidth
-                        val dh = state.result.drawable.intrinsicHeight
-                        if (dw > 0 && dh > 0) {
-                            val r = dw.toFloat() / dh.toFloat()
-                            if (r >= 2.6f || r <= 0.36f) detectedStrip = true
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
 
-            if (isLoading && !isError) {
+            if (isManualRetrying || (isLoading && !isError && retryState?.failureReason == null)) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -851,34 +1095,31 @@ private fun GalleryImageCard(
                         modifier = Modifier.size(24.dp),
                         color = MaterialTheme.colorScheme.primary
                     )
-                    if (retryNonce > 0) {
+                    if (isManualRetrying) {
                         Spacer(Modifier.height(6.dp))
-                        val hintRes = when (strategyIndex) {
-                            1 -> R.string.image_retry_no_referer
-                            2 -> if (hasDistinctFallback) R.string.image_retry_fallback_thumb else null
-                            else -> null
-                        }
-                        if (hintRes != null) {
-                            Text(
-                                text = stringResource(hintRes),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.image_retrying_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
                     }
                 }
             }
 
-            if (isError) {
+            val showErrorOverlay = !isManualRetrying && cachedKey == null &&
+                (isError || retryState?.failureReason != null)
+            if (showErrorOverlay) {
+                val displayReason = retryState?.failureReason ?: errorDetail
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .clickable { retryNonce++ }
-                        .padding(10.dp),
+                        .clickable { onManualRetry() }
+                        .padding(10.dp)
+                        .testTag("gallery_image_retry_overlay"),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -896,7 +1137,7 @@ private fun GalleryImageCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    errorDetail?.takeIf { it.isNotBlank() }?.let { detail ->
+                    displayReason?.takeIf { it.isNotBlank() }?.let { detail ->
                         Spacer(Modifier.height(3.dp))
                         Text(
                             text = detail,
@@ -965,16 +1206,30 @@ private fun GalleryImageCard(
                 }
             }
 
-            // Dimensions badge if known
-            image.dimensionText?.let { dim ->
-                MiniBadge(
-                    text = dim,
-                    containerColor = Color.Black.copy(alpha = 0.62f),
-                    contentColor = Color.White,
+            // Dimensions badge & optional fallback preview badge
+            if (image.dimensionText != null || usedFallbackPreview) {
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(8.dp)
-                )
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    image.dimensionText?.let { dim ->
+                        MiniBadge(
+                            text = dim,
+                            containerColor = Color.Black.copy(alpha = 0.62f),
+                            contentColor = Color.White
+                        )
+                    }
+                    if (usedFallbackPreview) {
+                        MiniBadge(
+                            text = stringResource(R.string.image_fallback_preview_badge),
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.94f),
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.testTag("gallery_fallback_preview_badge")
+                        )
+                    }
+                }
             }
 
             // Selection checkbox (48dp touch target)

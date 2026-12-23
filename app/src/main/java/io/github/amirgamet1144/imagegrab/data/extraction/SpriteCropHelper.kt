@@ -81,7 +81,7 @@ object SpriteCropHelper {
             .addHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
             .addHeader("Accept-Language", "en-US,en;q=0.9")
             .memoryCachePolicy(if (bypassCache) coil.request.CachePolicy.DISABLED else coil.request.CachePolicy.ENABLED)
-            .diskCachePolicy(if (bypassCache) coil.request.CachePolicy.WRITE_ONLY else writeCachePolicy)
+            .diskCachePolicy(if (bypassCache) coil.request.CachePolicy.DISABLED else writeCachePolicy)
 
         if (retryNonce > 0) {
             builder.setParameter("retry_nonce", retryNonce, memoryCacheKey = "retry_$retryNonce")

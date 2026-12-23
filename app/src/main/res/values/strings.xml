@@ -287,6 +287,8 @@
     <string name="image_tap_retry">Tap to retry</string>
     <string name="image_retry_no_referer">Retrying without Referer…</string>
     <string name="image_retry_fallback_thumb">Trying preview thumbnail…</string>
+    <string name="image_retrying_label">Retrying…</string>
+    <string name="image_fallback_preview_badge">Preview</string>
     <string name="download_smart_retry_hint">Smart retry uses 1 connection with longer backoff</string>
 
     <!-- Unlimited Deep Scan & Background Active Scan -->
@@ -297,17 +299,28 @@
     <string name="active_scan_banner_deep">Deep Scanning %1$d/%2$d</string>
     <string name="active_scan_banner_generic">Scanning page in background…</string>
     <string name="active_scan_tap_resume">Tap to view live progress</string>
+    <string name="scan_pause">Pause</string>
+    <string name="gallery_paused_resume_banner">Paused at %1$d / %2$d — %3$d items remaining</string>
+    <string name="btn_resume_remaining">Resume remaining (%1$d)</string>
+    <string name="mini_browser_tip_title">Open in Mini Browser first</string>
+    <string name="mini_browser_tip_desc">This site previously failed or requires browser verification. Loading it in Mini Browser syncs cookies and your verified User-Agent for scanning, thumbnails, and downloads.</string>
+    <string name="mini_browser_tip_action">Open Mini Browser</string>
 
     <!-- Actionable Diagnostics -->
     <string name="diag_deep_limit_msg">%1$d items found, only %2$d scanned — capped by Deep Scan Limit</string>
     <string name="diag_max_pages_msg">Stopped at page %1$d/%2$d (Max Gallery Pages) — more pages may exist</string>
-    <string name="diag_high_errors_msg">%1$d connection/throttle errors — high concurrency or HTTP/2 may be resetting this host</string>
+    <string name="diag_high_errors_msg">%1$d connection resets or timeouts — the server or your network/VPN closed concurrent connections early. Try slowing down, enabling HTTP/1.1 Safe Mode for this domain, or retrying only failed items.</string>
     <string name="diag_js_off_msg">Only %1$d images found — Auto JS WebView Fallback is currently OFF</string>
     <string name="diag_referer_403_msg">%1$d HTTP 403 errors — try disabling Send Referer Header for this gallery</string>
     <string name="diag_slow_delay_msg">Polite delay is set to %1$dms — slowing this batch down</string>
     <string name="diag_action_scan_all">Scan All Now</string>
     <string name="diag_action_scan_more">Scan More</string>
     <string name="diag_action_safe_mode">Safe Mode &amp; Retry</string>
+    <string name="diag_action_cautious_profile">Switch to Cautious Profile</string>
+    <string name="diag_action_http1_safe_domain">Enable HTTP/1.1 Safe Mode</string>
+    <string name="diag_action_retry_failed">Retry Failed Items</string>
+    <string name="diag_http1_saved_toast">HTTP/1.1 Safe Mode enabled for %1$s</string>
+    <string name="diag_http1_saved_generic_toast">HTTP/1.1 Safe Mode enabled for this domain</string>
     <string name="diag_action_run_js">Run JS Scan</string>
     <string name="diag_action_no_referer">Retry No Referer</string>
     <string name="diag_action_speed_up">Speed Up</string>
@@ -453,7 +466,25 @@
     <string name="troubleshoot_cache_cleared_toast">Image cache cleared</string>
     <string name="troubleshoot_log_title">Recent Error Log</string>
     <string name="troubleshoot_log_empty">No errors recorded in this session.</string>
-    <string name="troubleshoot_share_log">Share Log</string>
+    <string name="troubleshoot_share_log">Share</string>
+    <string name="troubleshoot_export_log">Export</string>
+    <string name="troubleshoot_export_txt">Plain Text (.txt)</string>
+    <string name="troubleshoot_export_json">JSON (.json)</string>
+    <string name="troubleshoot_export_csv">CSV (.csv)</string>
+    <string name="troubleshoot_log_exported_toast">Log exported successfully</string>
+    <string name="troubleshoot_log_export_failed_toast">Failed to export log</string>
+    <string name="troubleshoot_log_cleared_toast">Diagnostic log cleared</string>
+    <string name="troubleshoot_verbose_title">Verbose Debug Logging</string>
+    <string name="troubleshoot_verbose_desc">Record detailed DEBUG network, scan, proxy, and thumbnail events (secrets and cookies are always scrubbed)</string>
+    <string name="troubleshoot_filter_all">All</string>
+    <string name="troubleshoot_filter_errors">Errors &amp; Warnings</string>
+    <string name="troubleshoot_filter_network">Network</string>
+    <string name="troubleshoot_filter_deep_scan">Deep Scan</string>
+    <string name="troubleshoot_filter_downloads">Downloads</string>
+    <string name="troubleshoot_view_all_logs">View All Logs (%1$d)</string>
+    <string name="troubleshoot_full_log_sheet_title">Diagnostic Log Viewer</string>
+    <string name="troubleshoot_log_count_label">%1$d / %2$d entries</string>
+    <string name="troubleshoot_log_filter_empty">No log entries match this filter.</string>
 
     <!-- About & GitHub Updater -->
     <string name="about_version_label">Version %1$s</string>
@@ -500,7 +531,10 @@
     <!-- Stability & Diagnostics -->
     <string name="security_verify_title">Security verification required</string>
     <string name="security_verify_desc">This site showed a bot-protection check. Open it in Mini Browser once to pass verification and sync cookies.</string>
-    <string name="gallery_skipped_banner">%1$d found — %2$d items blocked or skipped (try Mini Browser or Cautious profile)</string>
+    <plurals name="gallery_skipped_banner">
+        <item quantity="one">%1$d found — %2$d item blocked or skipped (try Mini Browser or Cautious profile)</item>
+        <item quantity="other">%1$d found — %2$d items blocked or skipped (try Mini Browser or Cautious profile)</item>
+    </plurals>
     <string name="troubleshoot_crash_log_title">Last Crash Log</string>
     <string name="troubleshoot_crash_log_empty">No crashes recorded.</string>
     <string name="troubleshoot_crash_log_clear">Clear</string>

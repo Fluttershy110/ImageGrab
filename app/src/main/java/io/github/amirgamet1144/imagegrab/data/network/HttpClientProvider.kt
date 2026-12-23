@@ -1,10 +1,16 @@
 package io.github.amirgamet1144.imagegrab.data.network
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import io.github.amirgamet1144.imagegrab.domain.model.AppPreferences
 import io.github.amirgamet1144.imagegrab.domain.model.GalleryOverrides
 import io.github.amirgamet1144.imagegrab.domain.model.ProxyConfig
 import io.github.amirgamet1144.imagegrab.domain.model.ProxyMode
 import io.github.amirgamet1144.imagegrab.domain.model.ProxyType
+import io.github.amirgamet1144.imagegrab.util.DiagnosticLogger
+import io.github.amirgamet1144.imagegrab.util.LogCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -28,7 +34,9 @@ import java.net.ProtocolException
 import java.net.Proxy
 import java.net.SocketException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 data class ProxyTestResult(
     val ok: Boolean,
@@ -54,7 +62,138 @@ object HttpClientProvider {
     private val verifiedDomainUserAgents = ConcurrentHashMap<String, String>()
     private val proxyClientCache = ConcurrentHashMap<String, OkHttpClient>()
     private val proxyHttp1ClientCache = ConcurrentHashMap<String, OkHttpClient>()
+    private val extraConnectionPools = CopyOnWriteArraySet<ConnectionPool>()
     private val socksAuthLock = Any()
+    private val networkMonitorLock = Any()
+
+    @Volatile
+    private var networkMonitorRegistered = false
+    private var lastNetworkId: String? = null
+    private var lastHasVpn: Boolean? = null
+    private var lastNetworkResetAtMs: Long = 0L
+    private val networkGenerationCounter = AtomicLong(0L)
+
+    val networkGeneration: Long
+        get() = networkGenerationCounter.get()
+
+    private const val NETWORK_CHANGE_DEBOUNCE_MS = 1_000L
+
+    fun registerConnectionPool(pool: ConnectionPool) {
+        extraConnectionPools.add(pool)
+    }
+
+    /**
+     * Monitors real OS default-network and VPN transport transitions.
+     * Drops dead OkHttp sockets and resets RateLimitGate cooldowns belonging
+     * to the previous network without logging raw IP addresses.
+     */
+    fun registerNetworkMonitor(context: Context) {
+        if (networkMonitorRegistered) return
+        synchronized(networkMonitorLock) {
+            if (networkMonitorRegistered) return
+            val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+                ?: return
+            runCatching {
+                val active = cm.activeNetwork
+                if (active != null) {
+                    lastNetworkId = active.toString()
+                    lastHasVpn = runCatching {
+                        cm.getNetworkCapabilities(active)
+                            ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                    }.getOrNull()
+                }
+                cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        val hasVpn = runCatching {
+                            cm.getNetworkCapabilities(network)
+                                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                        }.getOrNull()
+                        onNetworkSnapshot(network.toString(), hasVpn)
+                    }
+
+                    override fun onCapabilitiesChanged(
+                        network: Network,
+                        networkCapabilities: NetworkCapabilities
+                    ) {
+                        val hasVpn = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                        onNetworkSnapshot(network.toString(), hasVpn)
+                    }
+                })
+                networkMonitorRegistered = true
+                DiagnosticLogger.debug(
+                    LogCategory.NETWORK,
+                    "Default network/VPN monitor registered"
+                )
+            }.onFailure { err ->
+                DiagnosticLogger.warn(
+                    LogCategory.NETWORK,
+                    "Could not register network monitor: ${err.javaClass.simpleName}: ${err.message.orEmpty()}"
+                )
+            }
+        }
+    }
+
+    private fun onNetworkSnapshot(networkId: String, hasVpn: Boolean?) {
+        var shouldReset = false
+        synchronized(networkMonitorLock) {
+            val prevId = lastNetworkId
+            val prevVpn = lastHasVpn
+            if (prevId == null) {
+                lastNetworkId = networkId
+                lastHasVpn = hasVpn
+                return
+            }
+            val networkChanged = networkId != prevId
+            val vpnChanged = hasVpn != null && prevVpn != null && hasVpn != prevVpn
+            lastNetworkId = networkId
+            if (hasVpn != null) {
+                lastHasVpn = hasVpn
+            }
+            if (networkChanged || vpnChanged) {
+                val now = System.currentTimeMillis()
+                if (now - lastNetworkResetAtMs >= NETWORK_CHANGE_DEBOUNCE_MS) {
+                    lastNetworkResetAtMs = now
+                    shouldReset = true
+                }
+            }
+        }
+        if (shouldReset) {
+            networkGenerationCounter.incrementAndGet()
+            evictStaleConnections(reason = "network_vpn_changed", logEvent = false)
+            RateLimitGate.clearAll(reason = "network_vpn_changed")
+            DiagnosticLogger.info(
+                LogCategory.NETWORK,
+                "Default network/VPN changed — evicted stale connections and reset local cooldowns"
+            )
+        }
+    }
+
+    /**
+     * Evicts all idle sockets across the main, HTTP/1.1 fallback, cached proxy,
+     * and registered Coil OkHttp connection pools (critical after VPN/network switches).
+     */
+    fun evictStaleConnections(reason: String = "manual_retry", logEvent: Boolean = true) {
+        val pools = LinkedHashSet<ConnectionPool>()
+        pools.add(client.connectionPool)
+        pools.add(http1FallbackClient.connectionPool)
+        proxyClientCache.values.forEach { pools.add(it.connectionPool) }
+        proxyHttp1ClientCache.values.forEach { pools.add(it.connectionPool) }
+        pools.addAll(extraConnectionPools)
+
+        var evicted = 0
+        pools.forEach { pool ->
+            runCatching {
+                pool.evictAll()
+                evicted++
+            }
+        }
+        if (logEvent) {
+            DiagnosticLogger.info(
+                LogCategory.NETWORK,
+                "Evicted stale connections across $evicted pool(s) (reason=$reason)"
+            )
+        }
+    }
 
     @Volatile
     private var socksAuthTarget: Triple<String, Int, PasswordAuthentication>? = null
@@ -71,6 +210,10 @@ object HttpClientProvider {
         if (!baseDomain.isNullOrBlank()) {
             verifiedDomainUserAgents[baseDomain] = cleanUa
         }
+        DiagnosticLogger.debug(
+            LogCategory.WEBVIEW,
+            "UA synced for host=$normalizedHost (uaSynced=true)"
+        )
     }
 
     fun resolveUserAgentForUrl(url: String?): String {
@@ -288,8 +431,13 @@ object HttpClientProvider {
                 .build()
             testClient.newCall(req).execute().use { res ->
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                val ok = res.isSuccessful || res.code == 204 || res.code in 200..399
+                DiagnosticLogger.info(
+                    LogCategory.PROXY,
+                    "Proxy test ${config.type.name} ${config.host.trim()}:${config.port} -> HTTP ${res.code} (${elapsed}ms, ok=$ok)"
+                )
                 ProxyTestResult(
-                    ok = res.isSuccessful || res.code == 204 || res.code in 200..399,
+                    ok = ok,
                     latencyMs = elapsed,
                     statusCode = res.code,
                     error = if (res.code >= 400) "HTTP ${res.code}" else null
@@ -298,6 +446,10 @@ object HttpClientProvider {
         } catch (t: Throwable) {
             val safeError = (t.localizedMessage ?: t.javaClass.simpleName)
                 .let { msg -> if (config.password.isNotEmpty()) msg.replace(config.password, "***") else msg }
+            DiagnosticLogger.error(
+                LogCategory.PROXY,
+                "Proxy test failed ${config.type.name} ${config.host.trim()}:${config.port} -> ${t.javaClass.simpleName}: $safeError"
+            )
             ProxyTestResult(ok = false, error = safeError)
         }
     }
@@ -436,6 +588,9 @@ object HttpClientProvider {
         block: (Response) -> T?
     ): T? {
         val urlStr = request.url.toString()
+        val host = DiagnosticLogger.safeHost(urlStr)
+        val resolvedProxy = resolveProxyForUrl(urlStr)
+        val proxyLabel = if (resolvedProxy == null) "Direct" else "Proxy ${resolvedProxy.type.name} ${resolvedProxy.host.trim()}:${resolvedProxy.port}"
         val okClient = clientForUrl(urlStr, timeoutSec)
         val fallbackClient = http1FallbackClientForUrl(urlStr, timeoutSec)
         val totalAttempts = maxRetries.coerceIn(0, 5) + 1
@@ -445,22 +600,37 @@ object HttpClientProvider {
             var retryAfterHeader: String? = null
             val activeClient = if (useHttp1Close) fallbackClient else okClient
             val activeRequest = if (useHttp1Close) withConnectionClose(request) else request
+            val attemptStartMs = System.currentTimeMillis()
             try {
                 activeClient.newCall(activeRequest).execute().use { res ->
+                    val elapsedMs = (System.currentTimeMillis() - attemptStartMs).coerceAtLeast(0L)
+                    val proto = res.protocol.toString().uppercase()
                     onStatusCode?.invoke(res.code)
                     NetworkDiagnosticsHelper.inspect(res)?.let { RateLimitGate.onLimited(urlStr, it) }
                     if (res.isSuccessful) RateLimitGate.onSuccess(urlStr)
                     if (res.isSuccessful || res.code == 206) {
+                        DiagnosticLogger.debug(
+                            LogCategory.NETWORK,
+                            "HTTP ${res.code} [$proto] $host (${elapsedMs}ms, proxy=$proxyLabel, attempt=${attempt + 1}/$totalAttempts)"
+                        )
                         return block(res)
                     }
                     retryAfterHeader = res.header("Retry-After")
                     onRetryAfterHeader?.invoke(retryAfterHeader)
+                    var isBody1015 = false
                     if (onErrorBodySample != null && res.code in listOf(403, 429, 503)) {
                         val sample = runCatching { res.peekBody(8192L).string() }.getOrDefault("")
                         if (sample.isNotBlank()) {
+                            isBody1015 = isRateLimitBody(sample)
                             onErrorBodySample(res.code, sample)
                         }
                     }
+                    val retryAfterNote = retryAfterHeader?.takeIf { it.isNotBlank() }?.let { ", Retry-After=$it" }.orEmpty()
+                    val error1015Note = if (isBody1015) " (Error 1015)" else ""
+                    DiagnosticLogger.warn(
+                        LogCategory.NETWORK,
+                        "HTTP ${res.code}$error1015Note [$proto] $host (${elapsedMs}ms, proxy=$proxyLabel, attempt=${attempt + 1}/$totalAttempts$retryAfterNote)"
+                    )
                     if (res.code == 429 && !retryOn429) {
                         return null
                     }
@@ -470,33 +640,64 @@ object HttpClientProvider {
                 }
             } catch (e: IOException) {
                 lastError = e
+                val elapsedMs = (System.currentTimeMillis() - attemptStartMs).coerceAtLeast(0L)
+                DiagnosticLogger.warn(
+                    LogCategory.NETWORK,
+                    "IO ${e.javaClass.simpleName} on $host (${elapsedMs}ms, proxy=$proxyLabel, attempt=${attempt + 1}/$totalAttempts): ${e.message.orEmpty()}"
+                )
                 if (!useHttp1Close && isConnectionResetError(e)) {
                     useHttp1Close = true
+                    DiagnosticLogger.debug(
+                        LogCategory.NETWORK,
+                        "Switching to HTTP/1.1 Connection: close fallback on $host"
+                    )
                     runCatching {
                         fallbackClient.newCall(withConnectionClose(request)).execute().use { res ->
+                            val fbProto = res.protocol.toString().uppercase()
                             onStatusCode?.invoke(res.code)
                             NetworkDiagnosticsHelper.inspect(res)?.let { RateLimitGate.onLimited(urlStr, it) }
                             if (res.isSuccessful) RateLimitGate.onSuccess(urlStr)
                             if (res.isSuccessful || res.code == 206) {
+                                DiagnosticLogger.info(
+                                    LogCategory.NETWORK,
+                                    "HTTP/1.1 fallback succeeded: HTTP ${res.code} [$fbProto] $host"
+                                )
                                 return block(res)
                             }
                             retryAfterHeader = res.header("Retry-After")
                             onRetryAfterHeader?.invoke(retryAfterHeader)
+                            var isBody1015 = false
                             if (onErrorBodySample != null && res.code in listOf(403, 429, 503)) {
                                 val sample = runCatching { res.peekBody(8192L).string() }.getOrDefault("")
                                 if (sample.isNotBlank()) {
+                                    isBody1015 = isRateLimitBody(sample)
                                     onErrorBodySample(res.code, sample)
                                 }
                             }
+                            DiagnosticLogger.warn(
+                                LogCategory.NETWORK,
+                                "HTTP/1.1 fallback returned HTTP ${res.code}${if (isBody1015) " (Error 1015)" else ""} on $host"
+                            )
                             if (res.code == 429 && !retryOn429) {
                                 return null
                             }
                         }
-                    }.onFailure { lastError = it }
+                    }.onFailure {
+                        lastError = it
+                        DiagnosticLogger.warn(
+                            LogCategory.NETWORK,
+                            "HTTP/1.1 fallback failed on $host: ${it.javaClass.simpleName}: ${it.message.orEmpty()}"
+                        )
+                    }
                 }
             }
             if (attempt < totalAttempts - 1) {
-                delay(exponentialBackoffMs(attempt, retryAfterHeader))
+                val backoffMs = exponentialBackoffMs(attempt, retryAfterHeader)
+                DiagnosticLogger.debug(
+                    LogCategory.NETWORK,
+                    "Retry backoff ${backoffMs}ms before attempt ${attempt + 2}/$totalAttempts on $host"
+                )
+                delay(backoffMs)
             }
         }
         return lastError?.let { null }
@@ -565,34 +766,25 @@ object HttpClientProvider {
         }
     }
 
-    private val errorLogBuffer = java.util.Collections.synchronizedList(mutableListOf<String>())
-
     fun recordDiagnosticLog(message: String) {
-        val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
-        synchronized(errorLogBuffer) {
-            errorLogBuffer.add("[$stamp] $message")
-            while (errorLogBuffer.size > 60) {
-                errorLogBuffer.removeAt(0)
-            }
-        }
+        DiagnosticLogger.recordLegacy(message)
     }
 
-    fun getDiagnosticLogText(): String = synchronized(errorLogBuffer) {
-        errorLogBuffer.joinToString("\n")
-    }
+    fun getDiagnosticLogText(): String = DiagnosticLogger.getFormattedText()
+
+    fun getDiagnosticLogEntries(): List<io.github.amirgamet1144.imagegrab.util.StructuredLogEntry> =
+        DiagnosticLogger.getEntries()
 
     fun clearDiagnosticLog() {
-        synchronized(errorLogBuffer) { errorLogBuffer.clear() }
+        DiagnosticLogger.clear()
     }
+
+    private val cookieManagerLock = Any()
 
     fun syncWebViewCookiesForUrl(url: String, flushFirst: Boolean = false) {
         if (!currentPrefs.cookiesEnabled) return
         val httpUrl = url.toHttpUrlOrNull() ?: return
         runCatching {
-            val cm = android.webkit.CookieManager.getInstance()
-            if (flushFirst) {
-                cm.flush()
-            }
             val candidates = linkedSetOf(
                 url,
                 "${httpUrl.scheme}://${httpUrl.host}/"
@@ -605,22 +797,46 @@ object HttpClientProvider {
             if (!topDomain.isNullOrBlank() && topDomain != httpUrl.host) {
                 candidates.add("${httpUrl.scheme}://$topDomain/")
             }
-            for (candidate in candidates) {
-                val raw = cm.getCookie(candidate)
-                if (!raw.isNullOrBlank()) {
-                    mergeWebViewCookies(candidate, raw)
+            var syncedCount = 0
+            synchronized(cookieManagerLock) {
+                val cm = android.webkit.CookieManager.getInstance()
+                if (flushFirst) {
+                    cm.flush()
                 }
+                for (candidate in candidates) {
+                    val raw = cm.getCookie(candidate)
+                    if (!raw.isNullOrBlank()) {
+                        syncedCount += mergeWebViewCookiesCount(candidate, raw)
+                    }
+                }
+            }
+            if (syncedCount > 0 && flushFirst) {
+                DiagnosticLogger.debug(
+                    LogCategory.WEBVIEW,
+                    "Cookie sync for host=$bareHost count=$syncedCount"
+                )
             }
         }
     }
 
-    fun mergeWebViewCookies(url: String, rawCookieHeader: String?) {
-        if (!currentPrefs.cookiesEnabled || rawCookieHeader.isNullOrBlank()) return
-        val httpUrl = url.toHttpUrlOrNull() ?: return
+    private fun mergeWebViewCookiesCount(url: String, rawCookieHeader: String?): Int {
+        if (!currentPrefs.cookiesEnabled || rawCookieHeader.isNullOrBlank()) return 0
+        val httpUrl = url.toHttpUrlOrNull() ?: return 0
         val parsed = rawCookieHeader.split(";")
             .mapNotNull { part -> Cookie.parse(httpUrl, part.trim()) }
         if (parsed.isNotEmpty()) {
             cookieJar.saveFromResponse(httpUrl, parsed)
+        }
+        return parsed.size
+    }
+
+    fun mergeWebViewCookies(url: String, rawCookieHeader: String?) {
+        val count = mergeWebViewCookiesCount(url, rawCookieHeader)
+        if (count > 0) {
+            DiagnosticLogger.debug(
+                LogCategory.WEBVIEW,
+                "Merged cookies for host=${DiagnosticLogger.safeHost(url)} count=$count"
+            )
         }
     }
 }

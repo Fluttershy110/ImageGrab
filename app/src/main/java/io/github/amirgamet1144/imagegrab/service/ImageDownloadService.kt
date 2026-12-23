@@ -111,6 +111,11 @@ object DownloadCoordinator {
                 totalCount = images.size
             )
         )
+        val batchStartMs = System.currentTimeMillis()
+        io.github.amirgamet1144.imagegrab.util.DiagnosticLogger.info(
+            io.github.amirgamet1144.imagegrab.util.LogCategory.DOWNLOAD,
+            "Download start project='${config.projectName}' count=${images.size} format=${config.outputFormat.name} zip=${config.exportAsZip} folder='${config.baseFolderDisplay}' workers=${if (config.retryMode) 1 else config.concurrentDownloads} delay=${config.downloadDelayMs}ms retryMode=${config.retryMode}"
+        )
 
         try {
             if (config.exportAsZip) {
@@ -130,8 +135,16 @@ object DownloadCoordinator {
                 saved.set(result.savedCount)
                 completed.set(images.size)
                 zipName = result.displayPath
+                io.github.amirgamet1144.imagegrab.util.DiagnosticLogger.info(
+                    io.github.amirgamet1144.imagegrab.util.LogCategory.DOWNLOAD,
+                    "ZIP export done file='${result.displayPath.orEmpty()}' saved=${result.savedCount} failed=${result.failed.size}"
+                )
                 failed.addAll(
                     result.failed.map { (img, reason) ->
+                        io.github.amirgamet1144.imagegrab.util.DiagnosticLogger.warn(
+                            io.github.amirgamet1144.imagegrab.util.LogCategory.DOWNLOAD,
+                            "ZIP item fail '${img.filename}' host=${io.github.amirgamet1144.imagegrab.util.DiagnosticLogger.safeHost(img.url)}: $reason"
+                        )
                         FailedDownloadItem(img.url, img.filename, img.referer, reason)
                     }
                 )
@@ -170,8 +183,9 @@ object DownloadCoordinator {
                                     is SingleDownloadResult.QueuedDownloadManager -> saved.incrementAndGet()
                                     is SingleDownloadResult.SkippedDuplicate -> skipped.incrementAndGet()
                                     is SingleDownloadResult.Failed -> {
-                                        io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.recordDiagnosticLog(
-                                            "DL FAIL ${img.filename}: ${res.reason}"
+                                        io.github.amirgamet1144.imagegrab.util.DiagnosticLogger.warn(
+                                            io.github.amirgamet1144.imagegrab.util.LogCategory.DOWNLOAD,
+                                            "Download fail '${img.filename}' host=${io.github.amirgamet1144.imagegrab.util.DiagnosticLogger.safeHost(img.url)}: ${res.reason}"
                                         )
                                         failed.add(
                                             FailedDownloadItem(img.url, img.filename, img.referer, res.reason)
@@ -202,6 +216,11 @@ object DownloadCoordinator {
             }
 
             val finalFailedSnapshot = synchronized(failed) { failed.toList() }
+            val elapsedMs = (System.currentTimeMillis() - batchStartMs).coerceAtLeast(0L)
+            io.github.amirgamet1144.imagegrab.util.DiagnosticLogger.info(
+                io.github.amirgamet1144.imagegrab.util.LogCategory.DOWNLOAD,
+                "Download done project='${config.projectName}' saved=${saved.get()} skipped=${skipped.get()} failed=${finalFailedSnapshot.size} total=${images.size} elapsed=${elapsedMs}ms"
+            )
             updateProgress(
                 DownloadProgressState(
                     isRunning = false,
@@ -220,6 +239,10 @@ object DownloadCoordinator {
             onComplete?.invoke(saved.get(), skipped.get(), finalFailedSnapshot.size)
         } catch (_: CancellationException) {
             val cancelFailedSnapshot = synchronized(failed) { failed.toList() }
+            io.github.amirgamet1144.imagegrab.util.DiagnosticLogger.info(
+                io.github.amirgamet1144.imagegrab.util.LogCategory.DOWNLOAD,
+                "Download cancelled project='${config.projectName}' completed=${completed.get()}/${images.size} saved=${saved.get()} failed=${cancelFailedSnapshot.size}"
+            )
             updateProgress(
                 DownloadProgressState(
                     isRunning = false,
@@ -236,8 +259,9 @@ object DownloadCoordinator {
             )
         } catch (t: Throwable) {
             val errMsg = t.localizedMessage ?: t.javaClass.simpleName
-            io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.recordDiagnosticLog(
-                "BATCH ERROR: $errMsg"
+            io.github.amirgamet1144.imagegrab.util.DiagnosticLogger.error(
+                io.github.amirgamet1144.imagegrab.util.LogCategory.DOWNLOAD,
+                "Batch download error project='${config.projectName}': $errMsg"
             )
             val errFailedSnapshot = synchronized(failed) { failed.toList() }
             updateProgress(

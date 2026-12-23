@@ -188,6 +188,26 @@ private fun ImageGrabRoot(
     val imageReloadEpoch by viewModel.imageReloadEpoch.collectAsStateWithLifecycle()
     val batchQueueState by viewModel.batchQueueState.collectAsStateWithLifecycle()
     val activeMatchedProfile by viewModel.activeMatchedProfile.collectAsStateWithLifecycle()
+    val protectedDomains by viewModel.protectedDomains.collectAsStateWithLifecycle()
+    val verifiedSessionDomains by viewModel.verifiedSessionDomains.collectAsStateWithLifecycle()
+    val dismissedMiniBrowserTipDomains by viewModel.dismissedMiniBrowserTipDomains.collectAsStateWithLifecycle()
+
+    val suggestMiniBrowserHome = viewModel.shouldSuggestMiniBrowser(
+        rawUrl = urlInput,
+        protectedSet = protectedDomains,
+        verifiedSet = verifiedSessionDomains,
+        dismissedSet = dismissedMiniBrowserTipDomains
+    )
+    val galleryTargetUrl = (scanState as? ScanState.Success)?.sourceUrl
+        ?: (scanState as? ScanState.Error)?.targetUrl
+        ?: (scanState as? ScanState.Scanning)?.activeUrl
+        ?: urlInput
+    val suggestMiniBrowserGallery = viewModel.shouldSuggestMiniBrowser(
+        rawUrl = galleryTargetUrl,
+        protectedSet = protectedDomains,
+        verifiedSet = verifiedSessionDomains,
+        dismissedSet = dismissedMiniBrowserTipDomains
+    )
 
     var showMiniBrowser by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
@@ -317,7 +337,8 @@ private fun ImageGrabRoot(
                             onOpenQueue = {
                                 navController.navigate(Routes.QUEUE) { launchSingleTop = true }
                             },
-                            onToggleQueuePause = viewModel::toggleBatchQueuePause
+                            onToggleQueuePause = viewModel::toggleBatchQueuePause,
+                            onPauseScan = { viewModel.pauseScan() }
                         )
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -471,6 +492,12 @@ private fun ImageGrabRoot(
                             onResumeActiveScan = {
                                 navController.navigate(Routes.GALLERY) { launchSingleTop = true }
                             },
+                            onPauseActiveScan = {
+                                viewModel.pauseScan()
+                                navController.navigate(Routes.GALLERY) { launchSingleTop = true }
+                            },
+                            suggestMiniBrowser = suggestMiniBrowserHome,
+                            onDismissMiniBrowserTip = { viewModel.dismissMiniBrowserTip(urlInput) },
                             onOpenQueue = {
                                 navController.navigate(Routes.QUEUE) { launchSingleTop = true }
                             },
@@ -536,9 +563,12 @@ private fun ImageGrabRoot(
                             downloadProgress = downloadProgress,
                             onBack = { navController.popBackStack() },
                             onCancelScan = {
-                                viewModel.cancelScan()
-                                navController.popBackStack()
+                                val pausedToGallery = viewModel.cancelScan()
+                                if (!pausedToGallery) {
+                                    navController.popBackStack()
+                                }
                             },
+                            onPauseScan = { viewModel.pauseScan() },
                             onRetryScan = { viewModel.startUrlExtraction(forceRefresh = true) },
                             onRescan = {
                                 val currentUrl = (scanState as? ScanState.Success)?.sourceUrl
@@ -593,7 +623,21 @@ private fun ImageGrabRoot(
                             },
                             onOpenNetworkProxySettings = {
                                 jumpToSetting(DiagnosticSettingKeys.NET_PROXY)
-                            }
+                            },
+                            onEnableHttp1SafeMode = {
+                                val savedDomain = viewModel.enableHttp1SafeModeForCurrentDomain()
+                                val msg = if (!savedDomain.isNullOrBlank()) {
+                                    context.getString(R.string.diag_http1_saved_toast, savedDomain)
+                                } else {
+                                    context.getString(R.string.diag_http1_saved_generic_toast)
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            },
+                            onRetryFailedItems = {
+                                viewModel.retryFailedDownloads(context)
+                            },
+                            suggestMiniBrowser = suggestMiniBrowserGallery,
+                            onDismissMiniBrowserTip = { viewModel.dismissMiniBrowserTip(galleryTargetUrl) }
                         )
                     }
 
@@ -730,7 +774,25 @@ private fun ImageGrabRoot(
         onDismiss = viewModel::dismissDownloadSummary,
         diagnosticIssue = summaryDiagnostic,
         onQuickFixDiagnostic = ::handleQuickFixDiagnostic,
-        onOpenDiagnosticSetting = ::jumpToSetting
+        onOpenDiagnosticSetting = ::jumpToSetting,
+        onUseCautiousProfile = {
+            val savedDomain = viewModel.applyCautiousProfileForCurrentDomain()
+            val msg = if (!savedDomain.isNullOrBlank()) {
+                context.getString(R.string.rate_limit_cautious_saved_toast, savedDomain)
+            } else {
+                context.getString(R.string.rate_limit_cautious_saved_generic_toast)
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        },
+        onEnableHttp1SafeMode = {
+            val savedDomain = viewModel.enableHttp1SafeModeForCurrentDomain()
+            val msg = if (!savedDomain.isNullOrBlank()) {
+                context.getString(R.string.diag_http1_saved_toast, savedDomain)
+            } else {
+                context.getString(R.string.diag_http1_saved_generic_toast)
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
     )
 }
 

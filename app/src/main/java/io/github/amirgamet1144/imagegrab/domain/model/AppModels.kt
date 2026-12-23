@@ -260,7 +260,9 @@ sealed interface ScanState {
         val scannedGalleryPages: Int = 0,
         val maxGalleryPagesLimit: Int = 0,
         val skippedGalleryLinks: Int = 0,
-        val rateLimited: Boolean = false
+        val rateLimited: Boolean = false,
+        val isPausedCheckpoint: Boolean = false,
+        val pausedScannedCount: Int = 0
     ) : ScanState
 
     data class Error(
@@ -338,8 +340,9 @@ data class AppPreferences(
     val fileNamingTemplate: FileNamingTemplate = FileNamingTemplate.ORIGINAL,
     val zeroPadWidth: ZeroPadWidth = ZeroPadWidth.AUTO,
 
-    // Updates
-    val githubRepoSlug: String = "amirgamet1144-arch/ImageGrab"
+    // Updates & Diagnostics
+    val githubRepoSlug: String = "amirgamet1144-arch/ImageGrab",
+    val verboseDebugLogging: Boolean = true
 ) {
     val deepScanEnabled: Boolean
         get() = deepScanMode != DeepScanMode.OFF

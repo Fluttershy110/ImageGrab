@@ -6,6 +6,8 @@ import io.github.amirgamet1144.imagegrab.domain.model.DeepScanResultMode
 import io.github.amirgamet1144.imagegrab.domain.model.ExtractedImage
 import io.github.amirgamet1144.imagegrab.domain.model.ImageFormat
 import io.github.amirgamet1144.imagegrab.domain.model.ImageSourceType
+import io.github.amirgamet1144.imagegrab.util.DiagnosticLogger
+import io.github.amirgamet1144.imagegrab.util.LogCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -99,6 +101,8 @@ class ImageExtractor {
         var lastStatus: Int? = null
         var retryAfterSec: Int? = null
         var bodyRateLimited = false
+        val startMs = System.currentTimeMillis()
+        val host = DiagnosticLogger.safeHost(url)
         val html = HttpClientProvider.executeWithRetry(
             request = request,
             timeoutSec = prefs.deepScanTimeoutSec,
@@ -122,13 +126,31 @@ class ImageExtractor {
                 response.body?.string()
             }
         }
+        val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+        val sizeBytes = html?.toByteArray(Charsets.UTF_8)?.size ?: 0
         val rateLimited = lastStatus == 429 || bodyRateLimited
         val blocked = rateLimited || lastStatus == 403 || lastStatus == 503
         if (rateLimited) {
             val suffix = retryAfterSec?.let { " (Retry-After: ${it}s)" }.orEmpty()
-            HttpClientProvider.recordDiagnosticLog("Rate limited (HTTP ${lastStatus ?: 429} / Error 1015) on ${UrlUtils.extractDomain(url)}$suffix")
+            DiagnosticLogger.warn(
+                LogCategory.SCAN,
+                "Rate limited (HTTP ${lastStatus ?: 429} / Error 1015) host=$host (${elapsedMs}ms)$suffix"
+            )
         } else if (blocked) {
-            HttpClientProvider.recordDiagnosticLog("HTML HTTP $lastStatus on ${UrlUtils.extractDomain(url)}")
+            DiagnosticLogger.warn(
+                LogCategory.SCAN,
+                "HTML blocked HTTP $lastStatus host=$host (${elapsedMs}ms, bytes=$sizeBytes)"
+            )
+        } else if (html.isNullOrBlank()) {
+            DiagnosticLogger.warn(
+                LogCategory.SCAN,
+                "HTML empty host=$host status=${lastStatus ?: "none"} (${elapsedMs}ms)"
+            )
+        } else {
+            DiagnosticLogger.debug(
+                LogCategory.SCAN,
+                "HTML fetched HTTP ${lastStatus ?: 200} host=$host bytes=$sizeBytes (${elapsedMs}ms)"
+            )
         }
         HtmlFetchResult(
             html = html,
@@ -783,7 +805,8 @@ class ImageExtractor {
         sourceUrl: String,
         prefs: AppPreferences = HttpClientProvider.currentPrefs,
         onProgress: (scanned: Int, total: Int, foundSoFar: Int) -> Unit,
-        onImageFound: ((ExtractedImage) -> Unit)? = null
+        onImageFound: ((ExtractedImage) -> Unit)? = null,
+        onItemScanned: ((itemPageUrl: String) -> Unit)? = null
     ): DeepScanBatchResult = coroutineScope {
         val targets = if (prefs.deepScanUnlimited) galleryLinks else galleryLinks.take(prefs.deepScanLimit.coerceIn(5, 500))
         if (targets.isEmpty()) return@coroutineScope DeepScanBatchResult(emptyList(), 0)
@@ -803,11 +826,18 @@ class ImageExtractor {
         val scanned = AtomicInteger(0)
         val found = AtomicInteger(0)
         val skipped = AtomicInteger(0)
+        val skipped403 = AtomicInteger(0)
         val rateLimitTripped = java.util.concurrent.atomic.AtomicBoolean(false)
+        val deepStartMs = System.currentTimeMillis()
+        DiagnosticLogger.info(
+            LogCategory.DEEP_SCAN,
+            "Deep Scan start host=${DiagnosticLogger.safeHost(sourceUrl)} targets=${targets.size}/${galleryLinks.size} workers=$effectiveWorkers delay=${delayMs}ms unlimited=${prefs.deepScanUnlimited}"
+        )
 
         val results = targets.mapIndexed { idx, (itemPageUrl, thumbPreviewUrl) ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {
+                    val itemHost = DiagnosticLogger.safeHost(itemPageUrl)
                     if (rateLimitTripped.get()) {
                         skipped.incrementAndGet()
                         onProgress(scanned.incrementAndGet(), targets.size, found.get())
@@ -822,7 +852,10 @@ class ImageExtractor {
                     var fetch = fetchHtmlWithStatus(itemPageUrl, referer = sourceUrl, prefs = prefs)
                     if (fetch.isRateLimited) {
                         if (rateLimitTripped.compareAndSet(false, true)) {
-                            HttpClientProvider.recordDiagnosticLog("Deep Scan circuit breaker tripped by HTTP 429 / Error 1015")
+                            DiagnosticLogger.error(
+                                LogCategory.DEEP_SCAN,
+                                "Circuit breaker tripped on item #${idx + 1} host=$itemHost status=${fetch.statusCode ?: 429} (Error 1015 / HTTP 429)"
+                            )
                         }
                         skipped.incrementAndGet()
                         onProgress(scanned.incrementAndGet(), targets.size, found.get())
@@ -831,6 +864,10 @@ class ImageExtractor {
                     // Retry once only for non-rate-limit transient empty/403 responses
                     if (fetch.html.isNullOrBlank() || fetch.isBlocked) {
                         val backoffMs = (800L..1200L).random()
+                        DiagnosticLogger.debug(
+                            LogCategory.DEEP_SCAN,
+                            "Retrying item #${idx + 1} host=$itemHost status=${fetch.statusCode ?: "empty"} in ${backoffMs}ms"
+                        )
                         delay(backoffMs)
                         if (rateLimitTripped.get()) {
                             skipped.incrementAndGet()
@@ -841,7 +878,10 @@ class ImageExtractor {
                         fetch = fetchHtmlWithStatus(itemPageUrl, referer = sourceUrl, prefs = prefs)
                         if (fetch.isRateLimited) {
                             if (rateLimitTripped.compareAndSet(false, true)) {
-                                HttpClientProvider.recordDiagnosticLog("Deep Scan circuit breaker tripped on retry (HTTP 429 / Error 1015)")
+                                DiagnosticLogger.error(
+                                    LogCategory.DEEP_SCAN,
+                                    "Circuit breaker tripped on retry item #${idx + 1} host=$itemHost status=${fetch.statusCode ?: 429} (Error 1015 / HTTP 429)"
+                                )
                             }
                             skipped.incrementAndGet()
                             onProgress(scanned.incrementAndGet(), targets.size, found.get())
@@ -854,12 +894,25 @@ class ImageExtractor {
                     } else null
                     if (bestImage == null) {
                         skipped.incrementAndGet()
+                        val reason = when {
+                            !fetch.isRateLimited && fetch.statusCode == 403 -> {
+                                skipped403.incrementAndGet()
+                                "HTTP 403"
+                            }
+                            html.isNullOrBlank() -> "empty/blocked (${fetch.statusCode ?: "no status"})"
+                            else -> "no hero image matched"
+                        }
+                        DiagnosticLogger.warn(
+                            LogCategory.DEEP_SCAN,
+                            "Skipped item #${idx + 1}/${targets.size} host=$itemHost reason=$reason"
+                        )
                     } else {
                         found.incrementAndGet()
                         if (!rateLimitTripped.get()) {
                             onImageFound?.invoke(bestImage)
                         }
                     }
+                    onItemScanned?.invoke(itemPageUrl)
                     val currentScanned = scanned.incrementAndGet()
                     onProgress(currentScanned, targets.size, found.get())
                     bestImage
@@ -868,10 +921,13 @@ class ImageExtractor {
         }.awaitAll().filterNotNull()
 
         val unique = results.distinctBy { it.url.substringBefore('#') }
-        if (skipped.get() > 0) {
-            val tag = if (rateLimitTripped.get()) "rate-limited/skipped" else "skipped/blocked"
-            HttpClientProvider.recordDiagnosticLog("Deep Scan $tag ${skipped.get()}/${targets.size} items")
-        }
+        val totalMs = (System.currentTimeMillis() - deepStartMs).coerceAtLeast(0L)
+        val detail403 = if (skipped403.get() > 0) " (${skipped403.get()} HTTP 403)" else ""
+        val cbNote = if (rateLimitTripped.get()) " [circuitBreaker=TRIPPED]" else ""
+        DiagnosticLogger.info(
+            LogCategory.DEEP_SCAN,
+            "Deep Scan done host=${DiagnosticLogger.safeHost(sourceUrl)} found=${unique.size} skipped=${skipped.get()}$detail403 total=${targets.size} elapsed=${totalMs}ms$cbNote"
+        )
         DeepScanBatchResult(
             images = unique,
             skippedOrBlockedCount = skipped.get(),

@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -14,12 +15,16 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider
+import io.github.amirgamet1144.imagegrab.util.DiagnosticLogger
+import io.github.amirgamet1144.imagegrab.util.LogCategory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 sealed interface WebViewExtractResult {
@@ -31,6 +36,15 @@ sealed interface WebViewExtractResult {
 object HeadlessWebViewExtractor {
     private val webViewMutex = Mutex()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val activeInteractiveWebViews = AtomicInteger(0)
+
+    fun markInteractiveWebViewActive() {
+        activeInteractiveWebViews.incrementAndGet()
+    }
+
+    fun markInteractiveWebViewClosed() {
+        activeInteractiveWebViews.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+    }
 
     private val challengeMarkers = listOf(
         "performing security verification",
@@ -78,6 +92,7 @@ object HeadlessWebViewExtractor {
                 return m ? parseFloat(m[0]) : null;
             }
             function push(url, alt, w, h, crop, pageUrl) {
+                if (items.length >= 400) return;
                 if (!url || typeof url !== 'string') return;
                 url = url.trim();
                 if (!url || url.startsWith('data:') || url.startsWith('blob:')) return;
@@ -86,17 +101,18 @@ object HeadlessWebViewExtractor {
                 var key = url + '|' + cropKey;
                 if (seen[key]) return;
                 seen[key] = true;
+                var safeAlt = alt ? String(alt).slice(0, 200) : '';
                 items.push({
                     url: url,
-                    alt: alt || '',
+                    alt: safeAlt,
                     w: parseInt(w) || 0,
                     h: parseInt(h) || 0,
                     crop: crop || null,
-                    pageUrl: pageUrl || ''
+                    pageUrl: pageUrl ? String(pageUrl).slice(0, 500) : ''
                 });
             }
             var imgs = document.querySelectorAll('img');
-            for (var i = 0; i < imgs.length; i++) {
+            for (var i = 0; i < imgs.length && items.length < 400; i++) {
                 var el = imgs[i];
                 var best = el.currentSrc || el.getAttribute('data-full-url') || el.getAttribute('data-original') || el.getAttribute('data-src') || el.src;
                 var aParent = el.closest ? el.closest('a[href]') : null;
@@ -104,10 +120,18 @@ object HeadlessWebViewExtractor {
             }
             var spriteCounts = {};
             var skipTags = { SCRIPT: 1, STYLE: 1, META: 1, LINK: 1, HEAD: 1, TITLE: 1, NOSCRIPT: 1, BR: 1, HR: 1, OPTION: 1, PATH: 1, SVG: 1 };
-            var all = document.querySelectorAll('[style*="background"], div, span, a, figure, li, section, article');
-            var limit = Math.min(all.length, 500);
-            for (var j = 0; j < limit; j++) {
-                var node = all[j];
+            var inlineBg = document.querySelectorAll('[style*="background"]');
+            var generalBg = inlineBg.length >= 20 ? [] : document.querySelectorAll('div, span, a, figure, li, section, article');
+            var candidates = [];
+            for (var a = 0; a < inlineBg.length && candidates.length < 180; a++) {
+                candidates.push(inlineBg[a]);
+            }
+            for (var b = 0; b < generalBg.length && candidates.length < 180; b++) {
+                var gn = generalBg[b];
+                if (gn && gn.offsetParent !== null) candidates.push(gn);
+            }
+            for (var j = 0; j < candidates.length && items.length < 400; j++) {
+                var node = candidates[j];
                 if (!node || skipTags[node.tagName]) continue;
                 var cs = window.getComputedStyle(node);
                 var bg = cs.backgroundImage;
@@ -215,12 +239,21 @@ object HeadlessWebViewExtractor {
         jsWaitTimeMs: Int = HttpClientProvider.currentPrefs.jsWaitTimeMs,
         timeoutMs: Long = (jsWaitTimeMs.toLong() + 14_000L).coerceAtLeast(15_000L)
     ): WebViewExtractResult = webViewMutex.withLock {
+        if (activeInteractiveWebViews.get() > 0) {
+            DiagnosticLogger.info(
+                LogCategory.WEBVIEW,
+                "Skipped headless WebView because MiniBrowser is active host=${DiagnosticLogger.safeHost(url)}"
+            )
+            return@withLock WebViewExtractResult.Failed
+        }
+        val destroyedSignal = CompletableDeferred<Unit>()
         val result = withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine<WebViewExtractResult> { cont ->
                 val runBlock = Runnable {
                     val webView = try {
                         WebView(context.applicationContext)
                     } catch (_: Throwable) {
+                        destroyedSignal.complete(Unit)
                         if (cont.isActive) cont.resume(WebViewExtractResult.Failed)
                         return@Runnable
                     }
@@ -229,18 +262,20 @@ object HeadlessWebViewExtractor {
                     val destroyed = AtomicBoolean(false)
                     val pageExtracted = AtomicBoolean(false)
                     val pendingRunnables = mutableListOf<Runnable>()
+                    val wvStartMs = System.currentTimeMillis()
+                    val wvHost = DiagnosticLogger.safeHost(url)
+                    DiagnosticLogger.info(LogCategory.WEBVIEW, "Headless WebView start host=$wvHost waitMs=$jsWaitTimeMs")
 
                     fun clearPendingCallbacks() {
                         pendingRunnables.forEach { mainHandler.removeCallbacks(it) }
                         pendingRunnables.clear()
                     }
 
-                    fun destroySafelyOnMain() {
+                    fun destroySafelyOnMain(rendererGone: Boolean) {
                         if (!destroyed.compareAndSet(false, true)) return
                         clearPendingCallbacks()
+                        DiagnosticLogger.debug(LogCategory.WEBVIEW, "Headless WebView cleanup host=$wvHost rendererGone=$rendererGone")
                         runCatching {
-                            webView.onPause()
-                            webView.stopLoading()
                             (webView.parent as? ViewGroup)?.removeView(webView)
                             webView.webChromeClient = null
                             webView.webViewClient = object : WebViewClient() {
@@ -249,18 +284,40 @@ object HeadlessWebViewExtractor {
                                     detail: RenderProcessGoneDetail
                                 ): Boolean = true
                             }
+                            if (!rendererGone) {
+                                webView.stopLoading()
+                                webView.loadUrl("about:blank")
+                                webView.onPause()
+                                webView.clearHistory()
+                            }
                         }
-                        mainHandler.post {
+                        val destroyAction = Runnable {
                             runCatching {
                                 webView.removeAllViews()
                                 webView.destroy()
                             }
+                            destroyedSignal.complete(Unit)
+                        }
+                        if (rendererGone) {
+                            mainHandler.post(destroyAction)
+                        } else {
+                            mainHandler.postDelayed(destroyAction, 200L)
                         }
                     }
 
                     fun finish(outcome: WebViewExtractResult, rendererGone: Boolean = false) {
                         if (!finished.compareAndSet(false, true)) return
                         clearPendingCallbacks()
+                        val elapsedMs = (System.currentTimeMillis() - wvStartMs).coerceAtLeast(0L)
+                        val outcomeLabel = when (outcome) {
+                            is WebViewExtractResult.Success -> "success(candidates=${outcome.candidates.size})"
+                            WebViewExtractResult.SecurityChallenge -> "security_challenge"
+                            WebViewExtractResult.Failed -> "failed"
+                        }
+                        DiagnosticLogger.info(
+                            LogCategory.WEBVIEW,
+                            "Headless WebView finish host=$wvHost outcome=$outcomeLabel rendererGone=$rendererGone elapsed=${elapsedMs}ms"
+                        )
                         if (!rendererGone && !destroyed.get()) {
                             runCatching {
                                 if (HttpClientProvider.currentPrefs.cookiesEnabled) {
@@ -271,11 +328,12 @@ object HeadlessWebViewExtractor {
                                 }
                             }
                         }
-                        destroySafelyOnMain()
+                        destroySafelyOnMain(rendererGone = rendererGone)
                         if (cont.isActive) cont.resume(outcome)
                     }
 
                     cont.invokeOnCancellation {
+                        DiagnosticLogger.debug(LogCategory.WEBVIEW, "Headless WebView cancelled host=$wvHost")
                         if (Looper.myLooper() == Looper.getMainLooper()) {
                             finish(WebViewExtractResult.Failed)
                         } else {
@@ -286,11 +344,15 @@ object HeadlessWebViewExtractor {
                     val waitClamped = jsWaitTimeMs.coerceIn(500, 8000).toLong()
 
                     runCatching {
+                        // Use software layer for unattached headless WebView to avoid GPU/EGL renderer crashes
+                        webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                         webView.settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
                             loadsImagesAutomatically = false
                             blockNetworkImage = true
+                            mediaPlaybackRequiresUserGesture = true
+                            javaScriptCanOpenWindowsAutomatically = false
                             allowFileAccess = false
                             allowContentAccess = false
                             setSupportMultipleWindows(false)
@@ -301,7 +363,9 @@ object HeadlessWebViewExtractor {
                             userAgentString = HttpClientProvider.BROWSER_USER_AGENT
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            runCatching { webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false) }
+                            runCatching {
+                                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+                            }
                         }
                     }.onFailure {
                         finish(WebViewExtractResult.Failed)
@@ -319,7 +383,7 @@ object HeadlessWebViewExtractor {
                                     if (finished.get() || destroyed.get()) return@evaluateJavascript
                                     val decoded = probeValue?.let { unquoteJsString(it) }.orEmpty()
                                     if (isSecurityChallengeContent(decoded)) {
-                                        HttpClientProvider.recordDiagnosticLog("Security verification challenge detected (WebView aborted)")
+                                        DiagnosticLogger.warn(LogCategory.WEBVIEW, "Security verification challenge detected host=$wvHost (WebView aborted)")
                                         finish(WebViewExtractResult.SecurityChallenge)
                                         return@evaluateJavascript
                                     }
@@ -374,8 +438,9 @@ object HeadlessWebViewExtractor {
                             detail: RenderProcessGoneDetail
                         ): Boolean {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                HttpClientProvider.recordDiagnosticLog(
-                                    "WebView renderer exited (crashed=${detail.didCrash()})"
+                                DiagnosticLogger.error(
+                                    LogCategory.WEBVIEW,
+                                    "WebView renderer exited host=$wvHost crashed=${detail.didCrash()}"
                                 )
                                 finish(WebViewExtractResult.Failed, rendererGone = true)
                                 return true
@@ -394,6 +459,8 @@ object HeadlessWebViewExtractor {
                 }
             }
         }
+        // Wait for the previous WebView's delayed destroy() before releasing mutex so instances never overlap
+        withTimeoutOrNull(1_000L) { destroyedSignal.await() }
         result ?: WebViewExtractResult.Failed
     }
 }

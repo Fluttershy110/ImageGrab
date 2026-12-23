@@ -97,6 +97,7 @@ class PreferencesRepository(private val context: Context) {
         val FILE_NAMING_TEMPLATE = stringPreferencesKey("file_naming_template")
         val ZERO_PAD_WIDTH = stringPreferencesKey("zero_pad_width")
         val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
+        val VERBOSE_DEBUG_LOGGING = booleanPreferencesKey("verbose_debug_logging")
         val DOMAIN_PROFILES_JSON = stringPreferencesKey("domain_profiles_json")
         val CUSTOM_SITE_PROFILES_JSON = stringPreferencesKey("custom_site_profiles_json")
     }
@@ -169,7 +170,8 @@ class PreferencesRepository(private val context: Context) {
                 ?: defaults.fileNamingTemplate,
             zeroPadWidth = prefs[Keys.ZERO_PAD_WIDTH]?.let { enumOrNull<ZeroPadWidth>(it) }
                 ?: defaults.zeroPadWidth,
-            githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG]?.takeIf { it.isNotBlank() } ?: defaults.githubRepoSlug
+            githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG]?.takeIf { it.isNotBlank() } ?: defaults.githubRepoSlug,
+            verboseDebugLogging = prefs[Keys.VERBOSE_DEBUG_LOGGING] ?: defaults.verboseDebugLogging
         )
     }
 
@@ -205,6 +207,10 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setGithubRepoSlug(slug: String) {
         val clean = slug.trim().removePrefix("https://github.com/").removePrefix("http://github.com/").trim('/')
         context.dataStore.edit { it[Keys.GITHUB_REPO_SLUG] = clean.ifBlank { defaults.githubRepoSlug } }
+    }
+
+    suspend fun setVerboseDebugLogging(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VERBOSE_DEBUG_LOGGING] = enabled }
     }
 
     // Deep Gallery Scan setters

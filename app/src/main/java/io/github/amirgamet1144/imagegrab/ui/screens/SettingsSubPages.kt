@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,19 +18,27 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -43,12 +53,17 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -57,6 +72,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -76,8 +92,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import io.github.amirgamet1144.imagegrab.BuildConfig
@@ -100,6 +119,12 @@ import io.github.amirgamet1144.imagegrab.ui.components.TonalSegmentedTabs
 import io.github.amirgamet1144.imagegrab.ui.theme.CuratedPalettePreviews
 import io.github.amirgamet1144.imagegrab.ui.theme.LocalStyleTokens
 import io.github.amirgamet1144.imagegrab.ui.theme.PalettePreviewColors
+import io.github.amirgamet1144.imagegrab.util.DiagnosticLogger
+import io.github.amirgamet1144.imagegrab.util.LogExportFormat
+import io.github.amirgamet1144.imagegrab.util.LogExportHelper
+import io.github.amirgamet1144.imagegrab.util.LogFilter
+import io.github.amirgamet1144.imagegrab.util.LogLevel
+import io.github.amirgamet1144.imagegrab.util.StructuredLogEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -648,16 +673,86 @@ fun CookiesManagerSubPage() {
     }
 }
 
-@OptIn(ExperimentalCoilApi::class)
+@OptIn(ExperimentalCoilApi::class, ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun TroubleshootingSubPage() {
+fun TroubleshootingSubPage(
+    preferences: AppPreferences,
+    viewModel: MainGrabViewModel
+) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
-    var logSnapshot by remember { mutableStateOf(HttpClientProvider.getDiagnosticLogText()) }
-    var crashLog by remember { mutableStateOf(ImageGrabApp.readLastCrashLog(context)) }
+    val logVersion by DiagnosticLogger.versionFlow.collectAsStateWithLifecycle()
+    var selectedFilter by remember { mutableStateOf(LogFilter.ALL) }
+    var showFullLogSheet by remember { mutableStateOf(false) }
+    val filteredEntries = remember(logVersion, selectedFilter) {
+        DiagnosticLogger.getEntries(selectedFilter)
+    }
+    val totalLogCount = remember(logVersion) { DiagnosticLogger.totalCount() }
+    val previewText = remember(filteredEntries) {
+        filteredEntries.takeLast(8).joinToString("\n") { e ->
+            "[${e.timestamp}] [${e.level}] [${e.category}] ${e.message}"
+        }
+    }
+    var crashLog by remember {
+        mutableStateOf(LogExportHelper.scrubSensitiveData(ImageGrabApp.readLastCrashLog(context)))
+    }
+    var pendingExport by remember { mutableStateOf<Pair<LogExportFormat, List<StructuredLogEntry>>?>(null) }
+
+    fun savePendingExport(uri: Uri?) {
+        val request = pendingExport
+        pendingExport = null
+        if (uri == null || request == null) return
+        val (format, entries) = request
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                val formatted = LogExportHelper.formatLogs(entries, format)
+                LogExportHelper.writeToUri(context, uri, formatted)
+            }
+            val msgRes = if (ok) R.string.troubleshoot_log_exported_toast else R.string.troubleshoot_log_export_failed_toast
+            Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val exportTxtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(LogExportFormat.TXT.mimeType)
+    ) { savePendingExport(it) }
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(LogExportFormat.JSON.mimeType)
+    ) { savePendingExport(it) }
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(LogExportFormat.CSV.mimeType)
+    ) { savePendingExport(it) }
+
+    fun launchExport(logType: String, format: LogExportFormat, entries: List<StructuredLogEntry>) {
+        if (entries.isEmpty()) return
+        pendingExport = format to entries
+        val fileName = LogExportHelper.defaultFileName(logType, format)
+        runCatching {
+            when (format) {
+                LogExportFormat.TXT -> exportTxtLauncher.launch(fileName)
+                LogExportFormat.JSON -> exportJsonLauncher.launch(fileName)
+                LogExportFormat.CSV -> exportCsvLauncher.launch(fileName)
+            }
+        }.onFailure {
+            pendingExport = null
+            Toast.makeText(context, context.getString(R.string.troubleshoot_log_export_failed_toast), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun shareSanitizedText(text: String) {
+        val scrubbed = LogExportHelper.scrubSensitiveData(text)
+        if (scrubbed.isBlank()) return
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, scrubbed)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, null))
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StyledCard(modifier = Modifier.fillMaxWidth()) {
@@ -740,66 +835,208 @@ fun TroubleshootingSubPage() {
             }
         }
 
-        StyledCard(modifier = Modifier.fillMaxWidth()) {
+        StyledCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("diagnostic_log_card")
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = stringResource(R.string.troubleshoot_log_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.troubleshoot_log_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = stringResource(R.string.troubleshoot_log_count_label, filteredEntries.size, totalLogCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Box(modifier = Modifier.testTag("verbose_debug_logging_toggle")) {
+                    SettingToggleRow(
+                        title = stringResource(R.string.troubleshoot_verbose_title),
+                        subtitle = stringResource(R.string.troubleshoot_verbose_desc),
+                        checked = preferences.verboseDebugLogging,
+                        onCheckedChange = { viewModel.setVerboseDebugLogging(it) }
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                LogFilterBar(
+                    selected = selectedFilter,
+                    onSelect = { selectedFilter = it }
                 )
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    val emptyText = if (totalLogCount == 0) {
+                        stringResource(R.string.troubleshoot_log_empty)
+                    } else {
+                        stringResource(R.string.troubleshoot_log_filter_empty)
+                    }
                     Text(
-                        text = logSnapshot.ifBlank { stringResource(R.string.troubleshoot_log_empty) },
-                        style = MaterialTheme.typography.bodySmall,
+                        text = previewText.ifBlank { emptyText },
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 8,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                OutlinedButton(
+                    onClick = { showFullLogSheet = true },
+                    enabled = totalLogCount > 0,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("diag_log_view_all_btn")
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            logSnapshot = HttpClientProvider.getDiagnosticLogText()
-                            clipboard.setText(AnnotatedString(logSnapshot))
+                    Text(
+                        text = stringResource(R.string.troubleshoot_view_all_logs, filteredEntries.size),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                LogActionButtonsRow(
+                    enabled = totalLogCount > 0,
+                    tagPrefix = "diag_log",
+                    onCopy = {
+                        val fresh = DiagnosticLogger.getFormattedText(LogFilter.ALL)
+                        clipboard.setText(AnnotatedString(fresh))
+                        Toast.makeText(context, context.getString(R.string.toast_log_copied), Toast.LENGTH_SHORT).show()
+                    },
+                    onClear = {
+                        DiagnosticLogger.clear()
+                        Toast.makeText(context, context.getString(R.string.troubleshoot_log_cleared_toast), Toast.LENGTH_SHORT).show()
+                    },
+                    onExport = { format ->
+                        val entries = DiagnosticLogger.getEntries(LogFilter.ALL)
+                        launchExport("diagnostic", format, entries)
+                    },
+                    onShare = {
+                        val fresh = DiagnosticLogger.getFormattedText(LogFilter.ALL)
+                        shareSanitizedText(fresh)
+                    }
+                )
+            }
+        }
+
+        if (showFullLogSheet) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showFullLogSheet = false },
+                sheetState = sheetState,
+                modifier = Modifier.testTag("full_log_viewer_sheet")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.85f)
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.troubleshoot_full_log_sheet_title),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = stringResource(R.string.troubleshoot_log_count_label, filteredEntries.size, totalLogCount),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    LogFilterBar(
+                        selected = selectedFilter,
+                        onSelect = { selectedFilter = it }
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        if (filteredEntries.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.troubleshoot_log_filter_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(filteredEntries.asReversed()) { entry ->
+                                    val levelColor = when (entry.level) {
+                                        LogLevel.ERROR.name -> MaterialTheme.colorScheme.error
+                                        LogLevel.WARN.name -> MaterialTheme.colorScheme.tertiary
+                                        LogLevel.DEBUG.name -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        else -> MaterialTheme.colorScheme.primary
+                                    }
+                                    Text(
+                                        text = "[${entry.timestamp}] [${entry.level}] [${entry.category}] ${entry.message}",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp
+                                        ),
+                                        color = levelColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    LogActionButtonsRow(
+                        enabled = totalLogCount > 0,
+                        tagPrefix = "sheet_diag_log",
+                        onCopy = {
+                            val fresh = DiagnosticLogger.getFormattedText(LogFilter.ALL)
+                            clipboard.setText(AnnotatedString(fresh))
                             Toast.makeText(context, context.getString(R.string.toast_log_copied), Toast.LENGTH_SHORT).show()
                         },
-                        enabled = logSnapshot.isNotBlank(),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.btn_copy_log), maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, logSnapshot)
-                            }
-                            runCatching {
-                                context.startActivity(Intent.createChooser(shareIntent, null))
-                            }
+                        onClear = {
+                            DiagnosticLogger.clear()
+                            Toast.makeText(context, context.getString(R.string.troubleshoot_log_cleared_toast), Toast.LENGTH_SHORT).show()
                         },
-                        enabled = logSnapshot.isNotBlank(),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.troubleshoot_share_log), maxLines = 1)
-                    }
+                        onExport = { format ->
+                            val entries = DiagnosticLogger.getEntries(LogFilter.ALL)
+                            launchExport("diagnostic", format, entries)
+                        },
+                        onShare = {
+                            val fresh = DiagnosticLogger.getFormattedText(LogFilter.ALL)
+                            shareSanitizedText(fresh)
+                        }
+                    )
                 }
             }
         }
@@ -834,42 +1071,162 @@ fun TroubleshootingSubPage() {
                         modifier = Modifier.padding(12.dp)
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            crashLog = ImageGrabApp.readLastCrashLog(context)
-                            clipboard.setText(AnnotatedString(crashLog))
-                            Toast.makeText(context, context.getString(R.string.toast_log_copied), Toast.LENGTH_SHORT).show()
-                        },
-                        enabled = crashLog.isNotBlank(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("copy_crash_log_btn")
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.btn_copy_log), maxLines = 1)
+                LogActionButtonsRow(
+                    enabled = crashLog.isNotBlank(),
+                    tagPrefix = "crash_log",
+                    onCopy = {
+                        val fresh = LogExportHelper.scrubSensitiveData(ImageGrabApp.readLastCrashLog(context))
+                        crashLog = fresh
+                        clipboard.setText(AnnotatedString(fresh))
+                        Toast.makeText(context, context.getString(R.string.toast_log_copied), Toast.LENGTH_SHORT).show()
+                    },
+                    onClear = {
+                        ImageGrabApp.clearLastCrashLog(context)
+                        crashLog = ""
+                        Toast.makeText(context, context.getString(R.string.troubleshoot_crash_log_cleared_toast), Toast.LENGTH_SHORT).show()
+                    },
+                    onExport = { format ->
+                        val fresh = LogExportHelper.scrubSensitiveData(ImageGrabApp.readLastCrashLog(context))
+                        crashLog = fresh
+                        val entries = LogExportHelper.parseRawLogEntries(fresh, defaultCategory = "CRASH")
+                        launchExport("crash", format, entries)
+                    },
+                    onShare = {
+                        val fresh = LogExportHelper.scrubSensitiveData(ImageGrabApp.readLastCrashLog(context))
+                        crashLog = fresh
+                        shareSanitizedText(fresh)
                     }
-                    OutlinedButton(
-                        onClick = {
-                            ImageGrabApp.clearLastCrashLog(context)
-                            crashLog = ""
-                            Toast.makeText(context, context.getString(R.string.troubleshoot_crash_log_cleared_toast), Toast.LENGTH_SHORT).show()
-                        },
-                        enabled = crashLog.isNotBlank(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("clear_crash_log_btn")
-                    ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.troubleshoot_crash_log_clear), maxLines = 1)
-                    }
-                }
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun LogFilterBar(
+    selected: LogFilter,
+    onSelect: (LogFilter) -> Unit
+) {
+    val items = listOf(
+        LogFilter.ALL to stringResource(R.string.troubleshoot_filter_all),
+        LogFilter.ERRORS_WARNINGS to stringResource(R.string.troubleshoot_filter_errors),
+        LogFilter.NETWORK to stringResource(R.string.troubleshoot_filter_network),
+        LogFilter.DEEP_SCAN to stringResource(R.string.troubleshoot_filter_deep_scan),
+        LogFilter.DOWNLOADS to stringResource(R.string.troubleshoot_filter_downloads)
+    )
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(items) { (filter, label) ->
+            FilterChip(
+                selected = selected == filter,
+                onClick = { onSelect(filter) },
+                label = { Text(text = label, maxLines = 1) },
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("log_filter_${filter.name.lowercase()}")
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LogActionButtonsRow(
+    enabled: Boolean,
+    tagPrefix: String,
+    onCopy: () -> Unit,
+    onClear: () -> Unit,
+    onExport: (LogExportFormat) -> Unit,
+    onShare: () -> Unit
+) {
+    var exportMenuExpanded by remember { mutableStateOf(false) }
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedButton(
+            onClick = onCopy,
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier
+                .height(48.dp)
+                .testTag("${tagPrefix}_copy_btn")
+        ) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(stringResource(R.string.btn_copy_log), maxLines = 1, style = MaterialTheme.typography.labelMedium)
+        }
+        OutlinedButton(
+            onClick = onClear,
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier
+                .height(48.dp)
+                .testTag("${tagPrefix}_clear_btn")
+        ) {
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(stringResource(R.string.troubleshoot_crash_log_clear), maxLines = 1, style = MaterialTheme.typography.labelMedium)
+        }
+        Box {
+            OutlinedButton(
+                onClick = { exportMenuExpanded = true },
+                enabled = enabled,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("${tagPrefix}_export_btn")
+            ) {
+                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(stringResource(R.string.troubleshoot_export_log), maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            DropdownMenu(
+                expanded = exportMenuExpanded,
+                onDismissRequest = { exportMenuExpanded = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.troubleshoot_export_txt)) },
+                    onClick = {
+                        exportMenuExpanded = false
+                        onExport(LogExportFormat.TXT)
+                    },
+                    modifier = Modifier.testTag("${tagPrefix}_export_txt_item")
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.troubleshoot_export_json)) },
+                    onClick = {
+                        exportMenuExpanded = false
+                        onExport(LogExportFormat.JSON)
+                    },
+                    modifier = Modifier.testTag("${tagPrefix}_export_json_item")
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.troubleshoot_export_csv)) },
+                    onClick = {
+                        exportMenuExpanded = false
+                        onExport(LogExportFormat.CSV)
+                    },
+                    modifier = Modifier.testTag("${tagPrefix}_export_csv_item")
+                )
+            }
+        }
+        OutlinedButton(
+            onClick = onShare,
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier
+                .height(48.dp)
+                .testTag("${tagPrefix}_share_btn")
+        ) {
+            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(stringResource(R.string.troubleshoot_share_log), maxLines = 1, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

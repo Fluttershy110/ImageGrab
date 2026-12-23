@@ -544,7 +544,9 @@ fun SettingsScreen(
                         }
 
                         SettingsPage.COOKIES -> item { CookiesManagerSubPage() }
-                        SettingsPage.TROUBLESHOOTING -> item { TroubleshootingSubPage() }
+                        SettingsPage.TROUBLESHOOTING -> item {
+                            TroubleshootingSubPage(preferences = preferences, viewModel = viewModel)
+                        }
                         SettingsPage.ABOUT_UPDATES -> item {
                             AboutAndUpdatesSubPage(preferences = preferences, viewModel = viewModel)
                         }

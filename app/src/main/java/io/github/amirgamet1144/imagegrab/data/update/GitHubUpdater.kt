@@ -8,6 +8,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.github.amirgamet1144.imagegrab.BuildConfig
 import io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider
+import io.github.amirgamet1144.imagegrab.util.DiagnosticLogger
+import io.github.amirgamet1144.imagegrab.util.LogCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -57,6 +59,7 @@ object GitHubUpdater {
         return@withContext try {
             HttpClientProvider.http1FallbackClientForTimeout(15).newCall(req).execute().use { res ->
                 if (!res.isSuccessful) {
+                    DiagnosticLogger.warn(LogCategory.UPDATE, "Update check failed repo=$slug HTTP ${res.code}")
                     return@use UpdateCheckResult.Error("HTTP ${res.code}")
                 }
                 val body = res.body?.string().orEmpty()
@@ -83,6 +86,11 @@ object GitHubUpdater {
                     }
                 }
 
+                val isNewer = isVersionNewer(tag, BuildConfig.VERSION_NAME)
+                DiagnosticLogger.info(
+                    LogCategory.UPDATE,
+                    "Update check ok repo=$slug latest=${tag.ifBlank { "none" }} current=${BuildConfig.VERSION_NAME} newer=$isNewer apkSize=$apkSize"
+                )
                 UpdateCheckResult.Success(
                     GitHubReleaseInfo(
                         tagName = tag.ifBlank { "v${BuildConfig.VERSION_NAME}" },
@@ -92,12 +100,14 @@ object GitHubUpdater {
                         apkDownloadUrl = apkUrl,
                         apkName = apkName,
                         apkSizeBytes = apkSize,
-                        isNewerThanCurrent = isVersionNewer(tag, BuildConfig.VERSION_NAME)
+                        isNewerThanCurrent = isNewer
                     )
                 )
             }
         } catch (t: Throwable) {
-            UpdateCheckResult.Error(t.localizedMessage ?: "Network error")
+            val err = t.localizedMessage ?: t.javaClass.simpleName
+            DiagnosticLogger.error(LogCategory.UPDATE, "Update check error repo=$slug: $err")
+            UpdateCheckResult.Error(err)
         }
     }
 

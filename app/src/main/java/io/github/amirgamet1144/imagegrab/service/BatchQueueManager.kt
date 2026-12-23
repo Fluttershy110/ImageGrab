@@ -6,6 +6,8 @@ import io.github.amirgamet1144.imagegrab.data.download.SingleDownloadResult
 import io.github.amirgamet1144.imagegrab.data.extraction.ImageExtractor
 import io.github.amirgamet1144.imagegrab.data.extraction.UrlUtils
 import io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider
+import io.github.amirgamet1144.imagegrab.util.DiagnosticLogger
+import io.github.amirgamet1144.imagegrab.util.LogCategory
 import io.github.amirgamet1144.imagegrab.domain.model.AppPreferences
 import io.github.amirgamet1144.imagegrab.domain.model.BatchFolderRule
 import io.github.amirgamet1144.imagegrab.domain.model.BatchQueueItem
@@ -190,11 +192,18 @@ object BatchQueueManager {
                         HttpClientProvider.forceHttp1SafeMode = false
                     }
                     val collectedImages = try {
+                        DiagnosticLogger.info(
+                            LogCategory.DOWNLOAD,
+                            "Queue item start host=${DiagnosticLogger.safeHost(nextItem.url)} target=${recipe.target.name} persistent=${recipe.persistentRetry}"
+                        )
                         extractForRecipe(extractor, nextItem.url, effectivePrefs, recipe)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (t: Throwable) {
-                        HttpClientProvider.recordDiagnosticLog("QUEUE SCAN FAIL ${nextItem.url}: ${t.localizedMessage}")
+                        DiagnosticLogger.error(
+                            LogCategory.DOWNLOAD,
+                            "Queue scan fail host=${DiagnosticLogger.safeHost(nextItem.url)}: ${t.localizedMessage ?: t.javaClass.simpleName}"
+                        )
                         updateItem(nextItem.id) {
                             it.copy(
                                 status = BatchQueueItemStatus.FAILED,
@@ -288,7 +297,10 @@ object BatchQueueManager {
                                 }
                                 is SingleDownloadResult.Failed -> {
                                     lastErr = res.reason
-                                    HttpClientProvider.recordDiagnosticLog("QUEUE DL FAIL ${img.filename} (r$round): ${res.reason}")
+                                    DiagnosticLogger.warn(
+                                        LogCategory.DOWNLOAD,
+                                        "Queue dl fail '${img.filename}' host=${DiagnosticLogger.safeHost(img.url)} (r$round): ${res.reason}"
+                                    )
                                     nextRemaining.add(origIdx to img)
                                     updateItem(nextItem.id) { it.copy(failedImages = nextRemaining.size, lastError = res.reason) }
                                 }
@@ -304,6 +316,10 @@ object BatchQueueManager {
                     } else {
                         BatchQueueItemStatus.FAILED
                     }
+                    DiagnosticLogger.info(
+                        LogCategory.DOWNLOAD,
+                        "Queue item done host=${DiagnosticLogger.safeHost(nextItem.url)} status=${finalStatus.name} saved=$savedCount failed=${remaining.size} total=${images.size}"
+                    )
                     updateItem(nextItem.id) {
                         it.copy(
                             status = finalStatus,

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
@@ -55,7 +56,10 @@ fun DiagnosticBannerHost(
     onQuickFix: (DiagnosticIssue) -> Unit,
     onOpenSetting: (String) -> Unit,
     onDismiss: (DiagnosticIssue) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onUseCautiousProfile: () -> Unit = {},
+    onEnableHttp1SafeMode: () -> Unit = {},
+    onRetryFailedItems: () -> Unit = {}
 ) {
     val active = issues.firstOrNull()
     AnimatedVisibility(
@@ -75,7 +79,10 @@ fun DiagnosticBannerHost(
                     queueSize = issues.size,
                     onQuickFix = { onQuickFix(issue) },
                     onOpenSetting = { onOpenSetting(issue.targetSettingKey) },
-                    onDismiss = { onDismiss(issue) }
+                    onDismiss = { onDismiss(issue) },
+                    onUseCautiousProfile = onUseCautiousProfile,
+                    onEnableHttp1SafeMode = onEnableHttp1SafeMode,
+                    onRetryFailedItems = onRetryFailedItems
                 )
             }
         }
@@ -90,7 +97,10 @@ fun DiagnosticBannerCard(
     onQuickFix: () -> Unit,
     onOpenSetting: () -> Unit,
     onDismiss: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onUseCautiousProfile: () -> Unit = {},
+    onEnableHttp1SafeMode: () -> Unit = {},
+    onRetryFailedItems: () -> Unit = {}
 ) {
     val tokens = LocalStyleTokens.current
     val isErrorTone = issue.type == DiagnosticIssueType.HIGH_ERROR_RATE ||
@@ -206,43 +216,111 @@ fun DiagnosticBannerCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(end = 8.dp)
             ) {
-                Button(
-                    onClick = onQuickFix,
-                    shape = RoundedCornerShape(tokens.buttonCorner),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentColor,
-                        contentColor = if (isErrorTone) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("diagnostic_quick_fix_button")
-                ) {
-                    Text(
-                        text = quickFixLabel,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-                OutlinedButton(
-                    onClick = onOpenSetting,
-                    shape = RoundedCornerShape(tokens.buttonCorner),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    border = BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("diagnostic_open_setting_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = stringResource(R.string.diag_action_open_setting),
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                if (issue.type == DiagnosticIssueType.HIGH_ERROR_RATE) {
+                    Button(
+                        onClick = onUseCautiousProfile,
+                        shape = RoundedCornerShape(tokens.buttonCorner),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("diagnostic_cautious_profile_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.diag_action_cautious_profile),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onEnableHttp1SafeMode,
+                        shape = RoundedCornerShape(tokens.buttonCorner),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("diagnostic_http1_safe_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.diag_action_http1_safe_domain),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onRetryFailedItems,
+                        shape = RoundedCornerShape(tokens.buttonCorner),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("diagnostic_retry_failed_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.diag_action_retry_failed),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onQuickFix,
+                        shape = RoundedCornerShape(tokens.buttonCorner),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = if (isErrorTone) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("diagnostic_quick_fix_button")
+                    ) {
+                        Text(
+                            text = quickFixLabel,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenSetting,
+                        shape = RoundedCornerShape(tokens.buttonCorner),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("diagnostic_open_setting_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.diag_action_open_setting),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
             }
         }

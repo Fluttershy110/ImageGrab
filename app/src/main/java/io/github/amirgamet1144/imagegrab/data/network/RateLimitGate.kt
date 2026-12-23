@@ -65,6 +65,52 @@ object RateLimitGate {
         val s = hosts[host] ?: return
         if (System.currentTimeMillis() < s.until) return
         hosts.remove(host)
+        recomputeStateLocked()
+    }
+
+    @Synchronized
+    fun clearAll(reason: String = "network_changed"): Int {
+        val count = hosts.size
+        hosts.clear()
         _state.value = RateLimitState.Normal
+        return count
+    }
+
+    @Synchronized
+    fun clearForHost(urlOrHost: String, reason: String = "manual_retry"): Boolean {
+        val normalizedTarget = hostOf(urlOrHost).trim().lowercase().removePrefix("www.")
+        if (normalizedTarget.isBlank()) return false
+        val toRemove = hosts.keys.filter { rawKey ->
+            val key = rawKey.trim().lowercase().removePrefix("www.")
+            key == normalizedTarget ||
+                key.endsWith(".$normalizedTarget") ||
+                normalizedTarget.endsWith(".$key")
+        }
+        if (toRemove.isEmpty()) return false
+        toRemove.forEach { hosts.remove(it) }
+        recomputeStateLocked()
+        return true
+    }
+
+    private fun recomputeStateLocked() {
+        val now = System.currentTimeMillis()
+        hosts.entries.removeAll { it.value.until <= now }
+        if (hosts.isEmpty()) {
+            _state.value = RateLimitState.Normal
+            return
+        }
+        val gaveUpEntry = hosts.entries
+            .filter { exhausted(it.value) }
+            .maxByOrNull { it.value.until }
+        if (gaveUpEntry != null) {
+            _state.value = RateLimitState.GaveUp(gaveUpEntry.key, gaveUpEntry.value.until)
+            return
+        }
+        val coolingEntry = hosts.entries.maxByOrNull { it.value.until }
+        _state.value = if (coolingEntry != null) {
+            RateLimitState.Cooling(coolingEntry.key, coolingEntry.value.until, coolingEntry.value.strikes)
+        } else {
+            RateLimitState.Normal
+        }
     }
 }

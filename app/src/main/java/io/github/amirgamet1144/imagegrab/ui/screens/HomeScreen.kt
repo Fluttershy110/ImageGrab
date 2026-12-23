@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Queue
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -118,6 +120,9 @@ fun HomeScreen(
     onHistoryItemClick: (GalleryHistoryEntity) -> Unit,
     onSeeAllHistory: () -> Unit,
     onResumeActiveScan: () -> Unit = {},
+    onPauseActiveScan: () -> Unit = {},
+    suggestMiniBrowser: Boolean = false,
+    onDismissMiniBrowserTip: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
     queueCount: Int = 0,
     matchedProfileDomain: String? = null,
@@ -316,6 +321,18 @@ fun HomeScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    if (activeScan.phase == ScanPhase.DEEP_SCANNING) {
+                                        IconButton(
+                                            onClick = onPauseActiveScan,
+                                            modifier = Modifier.testTag("active_scan_banner_pause_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Pause,
+                                                contentDescription = stringResource(R.string.scan_pause),
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                    }
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                         contentDescription = stringResource(R.string.active_scan_tap_resume),
@@ -462,6 +479,82 @@ fun HomeScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = suggestMiniBrowser,
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
+                                StyledCard(
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("home_mini_browser_tip_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Language,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = stringResource(R.string.mini_browser_tip_title),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = onDismissMiniBrowserTip,
+                                                modifier = Modifier.testTag("home_mini_browser_tip_dismiss")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = stringResource(R.string.content_desc_close),
+                                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = stringResource(R.string.mini_browser_tip_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.88f),
+                                            modifier = Modifier.padding(end = 8.dp)
+                                        )
+                                        FilledTonalButton(
+                                            onClick = onOpenMiniBrowser,
+                                            shape = RoundedCornerShape(tokens.buttonCorner),
+                                            modifier = Modifier
+                                                .padding(end = 8.dp)
+                                                .height(48.dp)
+                                                .testTag("home_mini_browser_tip_action")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Language,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.mini_browser_tip_action),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         } else {

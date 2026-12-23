@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -41,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,12 +56,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.amirgamet1144.imagegrab.R
 import io.github.amirgamet1144.imagegrab.data.extraction.HeadlessWebViewExtractor
 import io.github.amirgamet1144.imagegrab.data.extraction.JsExtractedCandidate
 import io.github.amirgamet1144.imagegrab.data.extraction.UrlUtils
 import io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider
 import io.github.amirgamet1144.imagegrab.ui.theme.LocalStyleTokens
+import io.github.amirgamet1144.imagegrab.util.DiagnosticLogger
+import io.github.amirgamet1144.imagegrab.util.LogCategory
 import org.json.JSONTokener
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -80,23 +87,50 @@ private const val JS_DETECT_PAGINATION_SCRIPT: String = """
 
 private const val JS_CAPTURE_HTML_SCRIPT: String = """
     (function() {
+        var MAX_LEN = 300000;
         try {
             var root = document.documentElement;
             if (!root) return '';
+            var nodeCount = document.getElementsByTagName('*').length;
+            if (nodeCount > 3500) {
+                var parts = ['<!DOCTYPE html><html><head>'];
+                parts.push('<title>' + (document.title || '').replace(/</g, '&lt;') + '</title>');
+                var headTags = document.querySelectorAll('head meta[property="og:image"], head meta[name="twitter:image"], head link[rel="next"]');
+                for (var h = 0; h < headTags.length && h < 20; h++) {
+                    parts.push(headTags[h].outerHTML || '');
+                }
+                parts.push('</head><body>');
+                var pagers = document.querySelectorAll('link[rel="next"], a[rel="next"], nav[aria-label*="pag" i] a, [class*="pagination"] a, [class*="pager"] a, a[href*="page="], a[href*="/page/"]');
+                for (var p = 0; p < pagers.length && p < 60; p++) {
+                    var ph = pagers[p].getAttribute('href');
+                    if (ph) parts.push('<a href="' + ph.replace(/"/g, '&quot;') + '">' + (pagers[p].textContent || '').slice(0, 40).replace(/</g, '&lt;') + '</a>');
+                }
+                var links = document.querySelectorAll('a[href]');
+                var addedLinks = 0;
+                for (var l = 0; l < links.length && addedLinks < 250; l++) {
+                    var lk = links[l];
+                    var img = lk.querySelector ? lk.querySelector('img') : null;
+                    if (!img) continue;
+                    var href = lk.getAttribute('href') || '';
+                    var src = img.currentSrc || img.getAttribute('data-src') || img.getAttribute('src') || '';
+                    if (href && src && !src.startsWith('data:')) {
+                        parts.push('<a href="' + href.replace(/"/g, '&quot;') + '"><img src="' + src.replace(/"/g, '&quot;') + '" alt="' + (img.alt || '').slice(0, 80).replace(/"/g, '&quot;') + '"></a>');
+                        addedLinks++;
+                    }
+                }
+                parts.push('</body></html>');
+                var compact = parts.join('');
+                return compact.length > MAX_LEN ? compact.slice(0, MAX_LEN) : compact;
+            }
             var clone = root.cloneNode(true);
-            var styles = clone.querySelectorAll('style, svg');
-            for (var i = 0; i < styles.length; i++) {
-                styles[i].textContent = '';
+            var heavy = clone.querySelectorAll('script, style, svg, noscript');
+            for (var i = 0; i < heavy.length; i++) {
+                heavy[i].textContent = '';
             }
             var html = clone.outerHTML || '';
-            return html.length > 1800000 ? html.slice(0, 1800000) : html;
+            return html.length > MAX_LEN ? html.slice(0, MAX_LEN) : html;
         } catch (e) {
-            try {
-                var raw = document.documentElement ? document.documentElement.outerHTML : '';
-                return raw.length > 1800000 ? raw.slice(0, 1800000) : raw;
-            } catch (e2) {
-                return '';
-            }
+            return '';
         }
     })();
 """
@@ -137,17 +171,22 @@ fun MiniBrowserSheet(
     var hasPagination by remember { mutableStateOf(false) }
     var isGrabbing by remember { mutableStateOf(false) }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val isDisposed = remember { AtomicBoolean(false) }
     val isDestroyed = remember { AtomicBoolean(false) }
     val rendererGone = remember { AtomicBoolean(false) }
+    val initialLoadStarted = remember { AtomicBoolean(false) }
 
     val webView = remember {
+        HeadlessWebViewExtractor.markInteractiveWebViewActive()
         WebView(context).apply {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 loadsImagesAutomatically = true
+                mediaPlaybackRequiresUserGesture = true
+                javaScriptCanOpenWindowsAutomatically = false
                 allowFileAccess = false
                 allowContentAccess = false
                 setSupportMultipleWindows(false)
@@ -157,7 +196,7 @@ fun MiniBrowserSheet(
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 runCatching {
-                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
                 }
             }
             webViewClient = object : WebViewClient() {
@@ -173,6 +212,10 @@ fun MiniBrowserSheet(
                     currentTitle = view.title.orEmpty()
                     HttpClientProvider.registerVerifiedSessionUserAgent(url, runCatching { view.settings.userAgentString }.getOrNull())
                     HttpClientProvider.syncWebViewCookiesForUrl(url, flushFirst = false)
+                    DiagnosticLogger.info(
+                        LogCategory.MINIBROWSER,
+                        "Page finished host=${DiagnosticLogger.safeHost(url)}"
+                    )
                     runCatching {
                         view.evaluateJavascript(JS_DETECT_PAGINATION_SCRIPT) { value ->
                             if (!isDisposed.get() && !rendererGone.get()) {
@@ -188,7 +231,10 @@ fun MiniBrowserSheet(
                 ): Boolean {
                     val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail.didCrash() else true
                     rendererGone.set(true)
-                    HttpClientProvider.recordDiagnosticLog("MiniBrowser renderer gone (crashed=$didCrash)")
+                    DiagnosticLogger.error(
+                        LogCategory.MINIBROWSER,
+                        "Renderer gone host=${DiagnosticLogger.safeHost(currentUrl)} crashed=$didCrash"
+                    )
                     mainHandler.post {
                         if (!isDisposed.get()) {
                             Toast.makeText(
@@ -204,26 +250,64 @@ fun MiniBrowserSheet(
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
-                    if (!isDisposed.get()) loadProgress = newProgress
+                    if (!isDisposed.get() && !rendererGone.get()) loadProgress = newProgress
                 }
 
                 override fun onReceivedTitle(view: WebView, title: String?) {
-                    if (!isDisposed.get() && !title.isNullOrBlank()) currentTitle = title
+                    if (!isDisposed.get() && !rendererGone.get() && !title.isNullOrBlank()) currentTitle = title
                 }
             }
-            runCatching { loadUrl(startUrl) }
+            DiagnosticLogger.info(
+                LogCategory.MINIBROWSER,
+                "MiniBrowser session started host=${DiagnosticLogger.safeHost(startUrl)}"
+            )
+        }
+    }
+
+    LaunchedEffect(webView, startUrl) {
+        if (initialLoadStarted.compareAndSet(false, true) && !isDisposed.get() && !rendererGone.get()) {
+            webView.post {
+                if (!isDisposed.get() && !rendererGone.get()) {
+                    runCatching { webView.loadUrl(startUrl) }
+                }
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, webView) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (isDisposed.get() || rendererGone.get()) return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> runCatching { webView.onResume() }
+                Lifecycle.Event.ON_PAUSE -> runCatching { webView.onPause() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
             isDisposed.set(true)
+            val crashed = rendererGone.get()
+            DiagnosticLogger.debug(
+                LogCategory.MINIBROWSER,
+                "MiniBrowser cleanup host=${DiagnosticLogger.safeHost(currentUrl)} rendererGone=$crashed"
+            )
             runCatching {
-                webView.onPause()
-                webView.stopLoading()
+                webView.visibility = View.GONE
                 (webView.parent as? android.view.ViewGroup)?.removeView(webView)
                 webView.webChromeClient = null
                 webView.webViewClient = createSafeTeardownClient()
+                if (!crashed) {
+                    webView.stopLoading()
+                    webView.loadUrl("about:blank")
+                    webView.onPause()
+                    webView.clearHistory()
+                }
             }
             if (isDestroyed.compareAndSet(false, true)) {
                 val hostFinishing = (context as? android.app.Activity)?.let { it.isFinishing || it.isDestroyed } == true
@@ -232,12 +316,15 @@ fun MiniBrowserSheet(
                         webView.removeAllViews()
                         webView.destroy()
                     }
+                    HeadlessWebViewExtractor.markInteractiveWebViewClosed()
                 }
-                if (rendererGone.get() || hostFinishing) {
+                if (crashed || hostFinishing) {
                     destroyBlock.run()
                 } else {
-                    mainHandler.postDelayed(destroyBlock, 200L)
+                    mainHandler.postDelayed(destroyBlock, 250L)
                 }
+            } else {
+                HeadlessWebViewExtractor.markInteractiveWebViewClosed()
             }
         }
     }

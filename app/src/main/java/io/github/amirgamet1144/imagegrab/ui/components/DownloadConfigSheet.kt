@@ -467,7 +467,9 @@ fun DownloadSummaryDialog(
     onDismiss: () -> Unit,
     diagnosticIssue: DiagnosticIssue? = null,
     onQuickFixDiagnostic: (DiagnosticIssue) -> Unit = {},
-    onOpenDiagnosticSetting: (String) -> Unit = {}
+    onOpenDiagnosticSetting: (String) -> Unit = {},
+    onUseCautiousProfile: () -> Unit = {},
+    onEnableHttp1SafeMode: () -> Unit = {}
 ) {
     if (!state.isComplete || state.isRunning) return
     val context = LocalContext.current
@@ -522,6 +524,18 @@ fun DownloadSummaryDialog(
                         onOpenSetting = {
                             onDismiss()
                             onOpenDiagnosticSetting(diagnosticIssue.targetSettingKey)
+                        },
+                        onUseCautiousProfile = {
+                            onDismiss()
+                            onUseCautiousProfile()
+                        },
+                        onEnableHttp1SafeMode = {
+                            onDismiss()
+                            onEnableHttp1SafeMode()
+                        },
+                        onRetryFailedItems = {
+                            onDismiss()
+                            onRetryFailed()
                         }
                     )
                 }
