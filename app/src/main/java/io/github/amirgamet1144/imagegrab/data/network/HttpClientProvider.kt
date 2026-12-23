@@ -448,6 +448,8 @@ object HttpClientProvider {
             try {
                 activeClient.newCall(activeRequest).execute().use { res ->
                     onStatusCode?.invoke(res.code)
+                    NetworkDiagnosticsHelper.inspect(res)?.let { RateLimitGate.onLimited(urlStr, it) }
+                    if (res.isSuccessful) RateLimitGate.onSuccess(urlStr)
                     if (res.isSuccessful || res.code == 206) {
                         return block(res)
                     }
@@ -473,6 +475,8 @@ object HttpClientProvider {
                     runCatching {
                         fallbackClient.newCall(withConnectionClose(request)).execute().use { res ->
                             onStatusCode?.invoke(res.code)
+                            NetworkDiagnosticsHelper.inspect(res)?.let { RateLimitGate.onLimited(urlStr, it) }
+                            if (res.isSuccessful) RateLimitGate.onSuccess(urlStr)
                             if (res.isSuccessful || res.code == 206) {
                                 return block(res)
                             }

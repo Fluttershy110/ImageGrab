@@ -515,6 +515,9 @@
     <string name="rate_limit_action_network_settings">تنظیمات شبکه / پروکسی</string>
     <string name="rate_limit_cautious_saved_toast">پروفایل «محتاط» برای %1$s ذخیره شد</string>
     <string name="rate_limit_cautious_saved_generic_toast">پروفایل «محتاط» برای این دامنه ذخیره شد</string>
+    <string name="rate_limit_title">دانلود محدود شده</string>
+    <string name="rate_limit_message">سایت %1$s از IP شما درخواست زیادی دریافت کرده است (خطای 429 یا 1015).\n\n• تا پایان زمان‌سنج پایین صفحه صبر کنید.\n• در تنظیمات، دانلود همزمان را کم و تأخیر را بیشتر کنید.\n• IPهای VPN بین افراد زیادی مشترک‌اند. اگر VPN روشن است آن را خاموش کنید یا سرور را عوض کنید؛ اگر خاموش است می‌توانید VPN را امتحان کنید.</string>
+    <string name="rate_limit_ok">متوجه شدم</string>
 </resources>
 
 

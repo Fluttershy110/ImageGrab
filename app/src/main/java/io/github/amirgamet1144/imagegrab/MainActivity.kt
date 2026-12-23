@@ -298,12 +298,15 @@ private fun ImageGrabRoot(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
+        io.github.amirgamet1144.imagegrab.ui.components.RateLimitDialog()
+
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (showTopLevelNav && !useRail) {
                     Column {
+                        io.github.amirgamet1144.imagegrab.ui.components.RateLimitBanner()
                         MiniLiveStatusBar(
                             scanState = scanState,
                             downloadProgress = downloadProgress,

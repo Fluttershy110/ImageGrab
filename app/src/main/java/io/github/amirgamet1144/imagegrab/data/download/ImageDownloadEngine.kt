@@ -15,6 +15,8 @@ import androidx.exifinterface.media.ExifInterface
 import io.github.amirgamet1144.imagegrab.data.extraction.SpriteCropHelper
 import io.github.amirgamet1144.imagegrab.data.extraction.UrlUtils
 import io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider
+import io.github.amirgamet1144.imagegrab.data.network.NetworkDiagnosticsHelper
+import io.github.amirgamet1144.imagegrab.data.network.RateLimitGate
 import io.github.amirgamet1144.imagegrab.domain.model.DownloadConfig
 import io.github.amirgamet1144.imagegrab.domain.model.ExtractedImage
 import io.github.amirgamet1144.imagegrab.domain.model.FileNamingTemplate
@@ -85,12 +87,20 @@ class ImageDownloadEngine(
             val request = if (forceHttp1Close) HttpClientProvider.withConnectionClose(baseRequest) else baseRequest
             val activeClient = if (forceHttp1Close) fallbackClient else okClient
             var retryAfter: String? = null
+            if (!RateLimitGate.awaitTurn(image.url)) {
+                return HttpResult.HttpError(429, RateLimitGate.GIVE_UP_MESSAGE) to null
+            }
             val result = try {
                 activeClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         retryAfter = response.header("Retry-After")
+                        NetworkDiagnosticsHelper.inspect(response)?.let { limit ->
+                            RateLimitGate.onLimited(image.url, limit)
+                            return@use HttpResult.HttpError(429, "HTTP 429")
+                        }
                         return@use HttpResult.HttpError(response.code, "HTTP ${response.code}")
                     }
+                    RateLimitGate.onSuccess(image.url)
                     val body = response.body ?: return@use HttpResult.HttpError(0, "Empty response")
                     val serverMime = response.header("Content-Type")
                     val effectiveMime = if (!serverMime.isNullOrBlank() && serverMime.startsWith("image/", true)) {
@@ -142,7 +152,8 @@ class ImageDownloadEngine(
             val code = (httpAttempt as HttpResult.HttpError).code
             val isTransient = code in listOf(429, 500, 502, 503, 504, -1)
             if (!isTransient) break
-            if (attempt < totalAttempts - 1) {
+            // برای 429 مکث را RateLimitGate انجام می‌دهد
+            if (code != 429 && attempt < totalAttempts - 1) {
                 kotlinx.coroutines.delay(
                     HttpClientProvider.exponentialBackoffMs(
                         attempt = attempt,
@@ -166,7 +177,7 @@ class ImageDownloadEngine(
             is HttpResult.Success -> SingleDownloadResult.Saved(httpAttempt.path)
             is HttpResult.HttpError -> {
                 // Layer 4: Automatic DownloadManager fallback for stubborn CDNs (403, 503, 429, network edge cases)
-                val dmFallback = if (!needsTransform && (httpAttempt.code in listOf(403, 429, 503, -1))) {
+                val dmFallback = if (!needsTransform && (httpAttempt.code in listOf(403, 503, -1))) {
                     enqueueViaDownloadManager(image, safeProject, targetInfo.fileName, targetInfo.mimeType)
                 } else false
 
@@ -210,8 +221,8 @@ class ImageDownloadEngine(
                         kotlinx.coroutines.delay(config.downloadDelayMs.coerceIn(0, 2000).toLong())
                     }
 
-                    val okClient = HttpClientProvider.clientForTimeout(HttpClientProvider.currentPrefs.deepScanTimeoutSec)
-                    val fallbackClient = HttpClientProvider.http1FallbackClientForTimeout(HttpClientProvider.currentPrefs.deepScanTimeoutSec)
+                    val okClient = HttpClientProvider.clientForUrl(img.url, HttpClientProvider.currentPrefs.deepScanTimeoutSec)
+                    val fallbackClient = HttpClientProvider.http1FallbackClientForUrl(img.url, HttpClientProvider.currentPrefs.deepScanTimeoutSec)
                     suspend fun fetchZipBytes(
                         includeReferer: Boolean,
                         forceHttp1Close: Boolean = HttpClientProvider.forceHttp1SafeMode
@@ -224,10 +235,18 @@ class ImageDownloadEngine(
                         )
                         val req = if (forceHttp1Close) HttpClientProvider.withConnectionClose(baseReq) else baseReq
                         val activeClient = if (forceHttp1Close) fallbackClient else okClient
+                        if (!RateLimitGate.awaitTurn(img.url)) {
+                            return Result.failure(IllegalStateException(RateLimitGate.GIVE_UP_MESSAGE))
+                        }
                         return try {
                             Result.success(
                                 activeClient.newCall(req).execute().use { res ->
+                                    NetworkDiagnosticsHelper.inspect(res)?.let { limit ->
+                                        RateLimitGate.onLimited(img.url, limit)
+                                        throw IllegalStateException("HTTP 429")
+                                    }
                                     if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code}")
+                                    RateLimitGate.onSuccess(img.url)
                                     val raw = res.body?.bytes() ?: throw IllegalStateException("Empty body")
                                     val needsTransform = img.cropRect != null ||
                                         config.qualityPreset != QualityPreset.ORIGINAL ||
@@ -248,9 +267,15 @@ class ImageDownloadEngine(
                     }
 
                     var bytes = fetchZipBytes(includeReferer = true)
+                    var limitRetries = 0
+                    while (bytes.exceptionOrNull()?.message == "HTTP 429" &&
+                        limitRetries++ < 3 && !RateLimitGate.isExhausted(img.url)
+                    ) {
+                        bytes = fetchZipBytes(includeReferer = true)
+                    }
                     if (bytes.isFailure) {
                         val msg = bytes.exceptionOrNull()?.message.orEmpty()
-                        if (msg.contains("403") || msg.contains("429") || msg.contains("503")) {
+                        if (msg.contains("403") || msg.contains("503")) {
                             kotlinx.coroutines.delay(HttpClientProvider.exponentialBackoffMs(0, retryMode = config.retryMode))
                             bytes = fetchZipBytes(includeReferer = false)
                         }

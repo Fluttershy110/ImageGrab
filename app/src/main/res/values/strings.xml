@@ -515,6 +515,9 @@
     <string name="rate_limit_action_network_settings">Network / Proxy Settings</string>
     <string name="rate_limit_cautious_saved_toast">Cautious profile saved for %1$s</string>
     <string name="rate_limit_cautious_saved_generic_toast">Cautious profile saved for this domain</string>
+    <string name="rate_limit_title">Download limited</string>
+    <string name="rate_limit_message">%1$s is receiving too many requests from your IP address (error 429 / 1015).\n\n• Wait for the timer in the bottom bar to end.\n• Lower the parallel downloads and add a longer delay in Settings.\n• VPN addresses are shared by many people. If your VPN is on, turn it off or switch server; if it is off, you can try a VPN.</string>
+    <string name="rate_limit_ok">OK</string>
 </resources>
 
 
