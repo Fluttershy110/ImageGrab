@@ -205,6 +205,7 @@ fun SiteProfilesSection(
         var workers by remember { mutableIntStateOf(2) }
         var delayMs by remember { mutableIntStateOf(400) }
         var http1Safe by remember { mutableStateOf(true) }
+        var useProxy by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             title = { Text(stringResource(R.string.site_profile_new)) },
@@ -238,6 +239,14 @@ fun SiteProfilesSection(
                         Text(stringResource(R.string.overrides_http1_safe_title))
                         Switch(checked = http1Safe, onCheckedChange = { http1Safe = it })
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(stringResource(R.string.overrides_use_proxy_title))
+                        Switch(checked = useProxy, onCheckedChange = { useProxy = it })
+                    }
                 }
             },
             confirmButton = {
@@ -255,7 +264,8 @@ fun SiteProfilesSection(
                                         concurrentWorkers = workers,
                                         requestDelayMs = delayMs,
                                         http1SafeMode = http1Safe,
-                                        sendReferer = true
+                                        sendReferer = true,
+                                        useProxy = useProxy.takeIf { it }
                                     )
                                 )
                             )

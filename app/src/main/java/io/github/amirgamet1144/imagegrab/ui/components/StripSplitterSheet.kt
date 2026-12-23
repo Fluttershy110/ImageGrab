@@ -143,7 +143,7 @@ fun StripSplitterSheet(
                     val prefs = io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.currentPrefs
                     ImageRequest.Builder(context)
                         .data(image.url)
-                        .addHeader("User-Agent", prefs.resolvedUserAgent())
+                        .addHeader("User-Agent", io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.resolveUserAgentForUrl(image.url))
                         .apply {
                             if (prefs.sendRefererHeader && !image.referer.isNullOrBlank()) {
                                 addHeader("Referer", image.referer)

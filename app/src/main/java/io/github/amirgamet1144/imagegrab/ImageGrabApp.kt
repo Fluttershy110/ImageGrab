@@ -24,9 +24,41 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashRecorder()
         preferencesRepository = PreferencesRepository(this)
         val db = AppDatabase.getInstance(this)
         historyRepository = HistoryRepository(db.galleryHistoryDao())
+    }
+
+    private fun installCrashRecorder() {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                    .format(java.util.Date())
+                // Scrub any URLs from exception messages so no browsing data/tokens are stored
+                val rawMsg = throwable.message.orEmpty()
+                    .replace(Regex("""https?://\S+"""), "[redacted-url]")
+                val sw = java.io.StringWriter()
+                throwable.printStackTrace(java.io.PrintWriter(sw))
+                val scrubbedTrace = sw.toString()
+                    .replace(Regex("""https?://\S+"""), "[redacted-url]")
+                    .take(12_000)
+                val report = buildString {
+                    appendLine("Time: $stamp")
+                    appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                    appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})")
+                    appendLine("Thread: ${thread.name}")
+                    appendLine("Exception: ${throwable.javaClass.name}")
+                    if (rawMsg.isNotBlank()) appendLine("Message: $rawMsg")
+                    appendLine()
+                    appendLine(scrubbedTrace)
+                }
+                val crashFile = java.io.File(filesDir, CRASH_LOG_FILENAME)
+                crashFile.writeText(report, Charsets.UTF_8)
+            }
+            previousHandler?.uncaughtException(thread, throwable)
+        }
     }
 
     override fun newImageLoader(): ImageLoader {
@@ -44,7 +76,7 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
                     .removeHeader(HEADER_FORCE_HTTP1)
 
                 if (original.header("User-Agent").isNullOrBlank()) {
-                    builder.header("User-Agent", prefs.resolvedUserAgent())
+                    builder.header("User-Agent", HttpClientProvider.resolveUserAgentForUrl(urlStr))
                 }
                 if (original.header("Accept").isNullOrBlank()) {
                     builder.header("Accept", DEFAULT_IMAGE_ACCEPT)
@@ -56,16 +88,18 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
                     builder.removeHeader("Referer")
                 }
                 val finalRequest = builder.build()
+                val proxiedClient = HttpClientProvider.clientForUrl(urlStr)
+                val proxiedFallback = HttpClientProvider.http1FallbackClientForUrl(urlStr)
                 if (forceHttp1) {
-                    return@addInterceptor HttpClientProvider.http1FallbackClient
+                    return@addInterceptor proxiedFallback
                         .newCall(HttpClientProvider.withConnectionClose(finalRequest))
                         .execute()
                 }
                 try {
-                    chain.proceed(finalRequest)
+                    proxiedClient.newCall(finalRequest).execute()
                 } catch (io: java.io.IOException) {
                     if (HttpClientProvider.isConnectionResetError(io)) {
-                        HttpClientProvider.http1FallbackClient
+                        proxiedFallback
                             .newCall(HttpClientProvider.withConnectionClose(finalRequest))
                             .execute()
                     } else {
@@ -104,5 +138,18 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
         const val HEADER_FORCE_HTTP1 = "X-ImageGrab-Force-Http1"
         const val DEFAULT_IMAGE_ACCEPT = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
         const val DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.9"
+        const val CRASH_LOG_FILENAME = "last_crash.txt"
+
+        fun readLastCrashLog(context: android.content.Context): String = runCatching {
+            val file = java.io.File(context.applicationContext.filesDir, CRASH_LOG_FILENAME)
+            if (file.exists()) file.readText(Charsets.UTF_8).trim() else ""
+        }.getOrDefault("")
+
+        fun clearLastCrashLog(context: android.content.Context) {
+            runCatching {
+                val file = java.io.File(context.applicationContext.filesDir, CRASH_LOG_FILENAME)
+                if (file.exists()) file.delete()
+            }
+        }
     }
 }

@@ -63,7 +63,11 @@ object DownloadCoordinator {
             val intent = Intent(context, ImageDownloadService::class.java).apply {
                 action = ImageDownloadService.ACTION_START
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure {
+                startInAppBatch(context.applicationContext, images, config)
+            }
         } else {
             startInAppBatch(context.applicationContext, images, config)
         }
@@ -230,6 +234,29 @@ object DownloadCoordinator {
                     failedItems = cancelFailedSnapshot
                 )
             )
+        } catch (t: Throwable) {
+            val errMsg = t.localizedMessage ?: t.javaClass.simpleName
+            io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.recordDiagnosticLog(
+                "BATCH ERROR: $errMsg"
+            )
+            val errFailedSnapshot = synchronized(failed) { failed.toList() }
+            updateProgress(
+                DownloadProgressState(
+                    isRunning = false,
+                    isComplete = true,
+                    isCancelled = false,
+                    projectName = config.projectName,
+                    totalCount = images.size,
+                    completedCount = completed.get(),
+                    savedCount = saved.get(),
+                    skippedCount = skipped.get(),
+                    failedCount = errFailedSnapshot.size.coerceAtLeast(1),
+                    failedItems = errFailedSnapshot.ifEmpty {
+                        listOf(FailedDownloadItem("", config.projectName, null, errMsg))
+                    }
+                )
+            )
+            onComplete?.invoke(saved.get(), skipped.get(), errFailedSnapshot.size.coerceAtLeast(1))
         }
     }
 

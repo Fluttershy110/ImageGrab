@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -77,6 +78,7 @@ import androidx.navigation.compose.rememberNavController
 import io.github.amirgamet1144.imagegrab.data.extraction.UrlUtils
 import io.github.amirgamet1144.imagegrab.domain.model.DiagnosticIssue
 import io.github.amirgamet1144.imagegrab.domain.model.DiagnosticIssueType
+import io.github.amirgamet1144.imagegrab.domain.model.DiagnosticSettingKeys
 import io.github.amirgamet1144.imagegrab.domain.model.DownloadConfig
 import io.github.amirgamet1144.imagegrab.domain.model.ExtractedImage
 import io.github.amirgamet1144.imagegrab.domain.model.ScanState
@@ -431,7 +433,7 @@ private fun ImageGrabRoot(
                                 if (viewModel.isActivelyScanningUrl(urlInput)) {
                                     navController.navigate(Routes.GALLERY) { launchSingleTop = true }
                                 } else {
-                                    viewModel.startUrlExtraction()
+                                    viewModel.startUrlExtraction(forceRefresh = true)
                                     if (urlInput.isNotBlank()) {
                                         navController.navigate(Routes.GALLERY) { launchSingleTop = true }
                                     }
@@ -454,7 +456,7 @@ private fun ImageGrabRoot(
                             onDismissClipboard = viewModel::dismissClipboardCandidate,
                             onHistoryItemClick = { entry ->
                                 viewModel.updateUrlInput(entry.url)
-                                viewModel.startUrlExtraction(entry.url)
+                                viewModel.startUrlExtraction(entry.url, forceRefresh = false)
                                 navController.navigate(Routes.GALLERY) { launchSingleTop = true }
                             },
                             onSeeAllHistory = {
@@ -479,6 +481,19 @@ private fun ImageGrabRoot(
                                     restoreState = true
                                 }
                             },
+                            onDismissRateLimit = viewModel::dismissRateLimitError,
+                            onApplyCautiousProfile = {
+                                val savedDomain = viewModel.applyCautiousProfileForCurrentDomain()
+                                val msg = if (!savedDomain.isNullOrBlank()) {
+                                    context.getString(R.string.rate_limit_cautious_saved_toast, savedDomain)
+                                } else {
+                                    context.getString(R.string.rate_limit_cautious_saved_generic_toast)
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            },
+                            onOpenNetworkProxySettings = {
+                                jumpToSetting(DiagnosticSettingKeys.NET_PROXY)
+                            },
                             contentPadding = innerPadding
                         )
                     }
@@ -489,7 +504,7 @@ private fun ImageGrabRoot(
                             bookmarkedItems = bookmarkedItems,
                             onRescan = { entry ->
                                 viewModel.updateUrlInput(entry.url)
-                                viewModel.startUrlExtraction(entry.url)
+                                viewModel.startUrlExtraction(entry.url, forceRefresh = false)
                                 navController.navigate(Routes.GALLERY) { launchSingleTop = true }
                             },
                             onToggleBookmark = viewModel::toggleHistoryBookmark,
@@ -521,7 +536,15 @@ private fun ImageGrabRoot(
                                 viewModel.cancelScan()
                                 navController.popBackStack()
                             },
-                            onRetryScan = { viewModel.startUrlExtraction() },
+                            onRetryScan = { viewModel.startUrlExtraction(forceRefresh = true) },
+                            onRescan = {
+                                val currentUrl = (scanState as? ScanState.Success)?.sourceUrl
+                                if (!currentUrl.isNullOrBlank()) {
+                                    viewModel.startUrlExtraction(currentUrl, keepOverrides = true, forceRefresh = true)
+                                } else {
+                                    viewModel.startUrlExtraction(forceRefresh = true)
+                                }
+                            },
                             onOpenMiniBrowser = { showMiniBrowser = true },
                             onSearchChange = viewModel::updateSearchQuery,
                             onFormatFilterChange = viewModel::setFormatFilter,
@@ -551,7 +574,23 @@ private fun ImageGrabRoot(
                             imageReloadEpoch = imageReloadEpoch,
                             onImageLoadError = viewModel::reportImageLoadError,
                             matchedProfileDomain = activeMatchedProfile?.first,
-                            matchedProfileName = activeMatchedProfile?.second
+                            matchedProfileName = activeMatchedProfile?.second,
+                            onDismissRateLimitError = {
+                                viewModel.dismissRateLimitError()
+                                navController.popBackStack()
+                            },
+                            onApplyCautiousProfile = {
+                                val savedDomain = viewModel.applyCautiousProfileForCurrentDomain()
+                                val msg = if (!savedDomain.isNullOrBlank()) {
+                                    context.getString(R.string.rate_limit_cautious_saved_toast, savedDomain)
+                                } else {
+                                    context.getString(R.string.rate_limit_cautious_saved_generic_toast)
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            },
+                            onOpenNetworkProxySettings = {
+                                jumpToSetting(DiagnosticSettingKeys.NET_PROXY)
+                            }
                         )
                     }
 
@@ -590,9 +629,9 @@ private fun ImageGrabRoot(
     if (showMiniBrowser) {
         MiniBrowserSheet(
             initialUrl = urlInput,
-            onGrabImages = { pageUrl, pageTitle, candidates ->
+            onGrabImages = { pageUrl, pageTitle, candidates, pageHtml ->
                 showMiniBrowser = false
-                viewModel.ingestFromMiniBrowser(pageUrl, pageTitle, candidates)
+                viewModel.ingestFromMiniBrowser(pageUrl, pageTitle, candidates, pageHtml)
                 if (currentRoute != Routes.GALLERY) {
                     navController.navigate(Routes.GALLERY) { launchSingleTop = true }
                 }

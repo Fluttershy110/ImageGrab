@@ -66,8 +66,8 @@ class ImageDownloadEngine(
 
         // Layer 1: Direct OkHttp Streaming with configured headers, timeout, Retry-After, and exponential backoff
         val prefs = HttpClientProvider.currentPrefs
-        val okClient = HttpClientProvider.clientForTimeout(prefs.deepScanTimeoutSec)
-        val fallbackClient = HttpClientProvider.http1FallbackClientForTimeout(prefs.deepScanTimeoutSec)
+        val okClient = HttpClientProvider.clientForUrl(image.url, prefs.deepScanTimeoutSec)
+        val fallbackClient = HttpClientProvider.http1FallbackClientForUrl(image.url, prefs.deepScanTimeoutSec)
         val effectiveRetries = if (config.retryMode) maxOf(prefs.maxRetries, 3) else prefs.maxRetries
         val totalAttempts = effectiveRetries.coerceIn(0, 5) + 1
 
@@ -153,8 +153,8 @@ class ImageDownloadEngine(
             }
         }
 
-        // Layer 3: Auto-fallback once without Referer (and fresh WebView cookies) on 403/429/503
-        if (httpAttempt is HttpResult.HttpError && httpAttempt.code in listOf(403, 429, 503)) {
+        // Layer 3: Auto-fallback once without Referer (and fresh WebView cookies) on 403/503 (never blind-retry 429)
+        if (httpAttempt is HttpResult.HttpError && httpAttempt.code in listOf(403, 503)) {
             kotlinx.coroutines.delay(if (config.retryMode) 1200L else 450L)
             val (fallbackRes, _) = executeAttempt(includeReferer = false)
             if (fallbackRes is HttpResult.Success) {
@@ -513,7 +513,7 @@ class ImageDownloadEngine(
             val request = DownloadManager.Request(Uri.parse(image.url)).apply {
                 setTitle(fileName)
                 setMimeType(mimeType)
-                addRequestHeader("User-Agent", HttpClientProvider.BROWSER_USER_AGENT)
+                addRequestHeader("User-Agent", HttpClientProvider.resolveUserAgentForUrl(image.url))
                 if (HttpClientProvider.currentPrefs.sendRefererHeader && !image.referer.isNullOrBlank()) {
                     addRequestHeader("Referer", image.referer)
                 }

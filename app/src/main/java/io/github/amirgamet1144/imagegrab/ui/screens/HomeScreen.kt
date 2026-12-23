@@ -79,6 +79,7 @@ import io.github.amirgamet1144.imagegrab.R
 import io.github.amirgamet1144.imagegrab.data.local.GalleryHistoryEntity
 import io.github.amirgamet1144.imagegrab.domain.model.AppPreferences
 import io.github.amirgamet1144.imagegrab.domain.model.InputMode
+import io.github.amirgamet1144.imagegrab.domain.model.ScanErrorCodes
 import io.github.amirgamet1144.imagegrab.domain.model.ScanPhase
 import io.github.amirgamet1144.imagegrab.domain.model.ScanState
 import io.github.amirgamet1144.imagegrab.ui.components.ActiveSmartProfileBadge
@@ -86,6 +87,7 @@ import io.github.amirgamet1144.imagegrab.ui.components.ClipboardPillBanner
 import io.github.amirgamet1144.imagegrab.ui.components.MiniBadge
 import io.github.amirgamet1144.imagegrab.ui.components.SegmentedTabItem
 import io.github.amirgamet1144.imagegrab.ui.components.StyledCard
+import io.github.amirgamet1144.imagegrab.ui.components.RateLimitDiagnosticBanner
 import io.github.amirgamet1144.imagegrab.ui.components.TonalSegmentedTabs
 import io.github.amirgamet1144.imagegrab.ui.components.bouncyPressScale
 import io.github.amirgamet1144.imagegrab.ui.theme.LocalStyleTokens
@@ -121,6 +123,9 @@ fun HomeScreen(
     matchedProfileDomain: String? = null,
     matchedProfileName: String? = null,
     onOpenProfilesSettings: () -> Unit = {},
+    onDismissRateLimit: () -> Unit = {},
+    onApplyCautiousProfile: () -> Unit = {},
+    onOpenNetworkProxySettings: () -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val tokens = LocalStyleTokens.current
@@ -516,17 +521,51 @@ fun HomeScreen(
                             enter = fadeIn(),
                             exit = fadeOut()
                         ) {
-                            val errCode = (scanState as? ScanState.Error)?.message.orEmpty()
-                            val msg = when (errCode) {
-                                "INVALID_URL" -> stringResource(R.string.error_invalid_url)
-                                "EMPTY_HTML" -> stringResource(R.string.error_empty_html)
-                                else -> stringResource(R.string.scan_error_title)
+                            val errState = scanState as? ScanState.Error
+                            val errCode = errState?.message.orEmpty()
+                            if (errCode == ScanErrorCodes.SECURITY_VERIFICATION_REQUIRED) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.security_verify_title),
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.security_verify_desc),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    FilledTonalButton(
+                                        onClick = onOpenMiniBrowser,
+                                        shape = RoundedCornerShape(tokens.buttonCorner),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("security_verify_open_browser_btn")
+                                    ) {
+                                        Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(R.string.btn_mini_browser))
+                                    }
+                                }
+                            } else if (errCode == ScanErrorCodes.RATE_LIMITED) {
+                                RateLimitDiagnosticBanner(
+                                    retryAfterSec = errState?.retryAfterSec,
+                                    onRetryLater = onDismissRateLimit,
+                                    onUseCautiousProfile = onApplyCautiousProfile,
+                                    onOpenNetworkSettings = onOpenNetworkProxySettings
+                                )
+                            } else {
+                                val msg = when (errCode) {
+                                    "INVALID_URL" -> stringResource(R.string.error_invalid_url)
+                                    "EMPTY_HTML" -> stringResource(R.string.error_empty_html)
+                                    else -> stringResource(R.string.scan_error_title)
+                                }
+                                Text(
+                                    text = msg,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                             }
-                            Text(
-                                text = msg,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall
-                            )
                         }
                     }
                 }

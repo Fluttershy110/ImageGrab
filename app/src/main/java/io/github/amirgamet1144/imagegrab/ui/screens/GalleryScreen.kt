@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
@@ -93,6 +94,7 @@ import io.github.amirgamet1144.imagegrab.domain.model.DiagnosticIssue
 import io.github.amirgamet1144.imagegrab.domain.model.DownloadProgressState
 import io.github.amirgamet1144.imagegrab.domain.model.ExtractedImage
 import io.github.amirgamet1144.imagegrab.domain.model.ImageFormat
+import io.github.amirgamet1144.imagegrab.domain.model.ScanErrorCodes
 import io.github.amirgamet1144.imagegrab.domain.model.ScanPhase
 import io.github.amirgamet1144.imagegrab.domain.model.ScanState
 import io.github.amirgamet1144.imagegrab.domain.model.SortOption
@@ -102,6 +104,7 @@ import io.github.amirgamet1144.imagegrab.ui.components.DiagnosticBannerHost
 import io.github.amirgamet1144.imagegrab.ui.components.DomainProfilePromptBanner
 import io.github.amirgamet1144.imagegrab.ui.components.DownloadProgressBanner
 import io.github.amirgamet1144.imagegrab.ui.components.MiniBadge
+import io.github.amirgamet1144.imagegrab.ui.components.RateLimitDiagnosticBanner
 import io.github.amirgamet1144.imagegrab.ui.components.ShimmerImageCard
 import io.github.amirgamet1144.imagegrab.ui.components.StyledCard
 import io.github.amirgamet1144.imagegrab.ui.components.bouncyPressScale
@@ -118,6 +121,7 @@ fun GalleryScreen(
     onBack: () -> Unit,
     onCancelScan: () -> Unit,
     onRetryScan: () -> Unit,
+    onRescan: () -> Unit = onRetryScan,
     onOpenMiniBrowser: () -> Unit,
     onSearchChange: (String) -> Unit,
     onFormatFilterChange: (ImageFormat?) -> Unit,
@@ -144,7 +148,10 @@ fun GalleryScreen(
     imageReloadEpoch: Int = 0,
     onImageLoadError: (String, String) -> Unit = { _, _ -> },
     matchedProfileDomain: String? = null,
-    matchedProfileName: String? = null
+    matchedProfileName: String? = null,
+    onDismissRateLimitError: () -> Unit = onBack,
+    onApplyCautiousProfile: () -> Unit = {},
+    onOpenNetworkProxySettings: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -192,6 +199,20 @@ fun GalleryScreen(
                 },
                 actions = {
                     if (scanState is ScanState.Success) {
+                        if (scanState.sourceUrl.startsWith("http", true)) {
+                            IconButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRescan()
+                                },
+                                modifier = Modifier.testTag("gallery_rescan_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = stringResource(R.string.gallery_rescan)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = onOpenOverridesSheet,
                             modifier = Modifier.testTag("gallery_overrides_button")
@@ -322,12 +343,40 @@ fun GalleryScreen(
                 }
 
                 is ScanState.Error -> {
-                    ErrorOrEmptyContent(
-                        title = stringResource(R.string.scan_error_title),
-                        description = stringResource(R.string.scan_empty_desc),
-                        onRetry = onRetryScan,
-                        onOpenMiniBrowser = onOpenMiniBrowser
-                    )
+                    val isSecurityVerify = scanState.message == ScanErrorCodes.SECURITY_VERIFICATION_REQUIRED
+                    val isRateLimited = scanState.message == ScanErrorCodes.RATE_LIMITED
+                    if (isRateLimited) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = tokens.screenPadding, vertical = 20.dp),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            RateLimitDiagnosticBanner(
+                                retryAfterSec = scanState.retryAfterSec,
+                                onRetryLater = onDismissRateLimitError,
+                                onUseCautiousProfile = onApplyCautiousProfile,
+                                onOpenNetworkSettings = onOpenNetworkProxySettings
+                            )
+                        }
+                    } else {
+                        val errTitle = if (isSecurityVerify) {
+                            stringResource(R.string.security_verify_title)
+                        } else {
+                            stringResource(R.string.scan_error_title)
+                        }
+                        val errDesc = if (isSecurityVerify) {
+                            stringResource(R.string.security_verify_desc)
+                        } else {
+                            stringResource(R.string.scan_empty_desc)
+                        }
+                        ErrorOrEmptyContent(
+                            title = errTitle,
+                            description = errDesc,
+                            onRetry = onRetryScan,
+                            onOpenMiniBrowser = onOpenMiniBrowser
+                        )
+                    }
                 }
 
                 is ScanState.Success -> {
@@ -373,6 +422,57 @@ fun GalleryScreen(
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     modifier = Modifier.weight(1f)
                                 )
+                            }
+                        }
+                    }
+
+                    if (scanState.skippedGalleryLinks > 0 || scanState.rateLimited) {
+                        if (scanState.rateLimited) {
+                            var rateLimitBannerDismissed by remember(scanState.sourceUrl, scanState.skippedGalleryLinks) {
+                                mutableStateOf(false)
+                            }
+                            if (!rateLimitBannerDismissed) {
+                                RateLimitDiagnosticBanner(
+                                    foundCount = scanState.images.count { !it.isTrackingPixel },
+                                    skippedCount = scanState.skippedGalleryLinks,
+                                    onRetryLater = { rateLimitBannerDismissed = true },
+                                    onUseCautiousProfile = onApplyCautiousProfile,
+                                    onOpenNetworkSettings = onOpenNetworkProxySettings,
+                                    modifier = Modifier.padding(horizontal = tokens.screenPadding, vertical = 4.dp)
+                                )
+                            }
+                        } else if (scanState.skippedGalleryLinks > 0) {
+                            StyledCard(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = tokens.screenPadding, vertical = 4.dp)
+                                    .testTag("gallery_skipped_banner_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(
+                                            R.string.gallery_skipped_banner,
+                                            scanState.images.count { !it.isTrackingPixel },
+                                            scanState.skippedGalleryLinks
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -578,10 +678,18 @@ private fun ScanningContent(
                             .clip(RoundedCornerShape(999.dp))
                     )
                 }
+                if (scanState.streamedImages.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.scan_streamed_count, scanState.streamedImages.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    )
+                }
             }
         }
 
-        // Skeleton shimmer cards
+        // Progressive live grid while Deep Scan resolves items; shimmer cards before first image arrives
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 152.dp),
             contentPadding = PaddingValues(
@@ -594,8 +702,24 @@ private fun ScanningContent(
             verticalArrangement = Arrangement.spacedBy(tokens.gridSpacing),
             modifier = Modifier.fillMaxSize()
         ) {
-            items(8) {
-                ShimmerImageCard()
+            if (scanState.streamedImages.isEmpty()) {
+                items(8) {
+                    ShimmerImageCard()
+                }
+            } else {
+                itemsIndexed(
+                    items = scanState.streamedImages,
+                    key = { idx, item -> "${item.id}_$idx" }
+                ) { _, image ->
+                    GalleryImageCard(
+                        image = image,
+                        anySelected = false,
+                        onTap = {},
+                        onLongPress = {},
+                        onToggleCheck = {},
+                        onSplit = {}
+                    )
+                }
             }
         }
     }
@@ -656,10 +780,12 @@ private fun GalleryImageCard(
             var errorDetail by remember(image.id, reloadEpoch, retryNonce) { mutableStateOf<String?>(null) }
 
             val strategyIndex = retryNonce % 3
-            val hasDistinctFallback = !image.fallbackThumbnailUrl.isNullOrBlank() &&
-                image.fallbackThumbnailUrl != image.previewUrl
+            val safeFallbackUrl = image.fallbackThumbnailUrl?.takeIf {
+                it.isNotBlank() && it != image.previewUrl
+            }
+            val hasDistinctFallback = safeFallbackUrl != null
             val targetUrl = when (strategyIndex) {
-                2 -> if (hasDistinctFallback) image.fallbackThumbnailUrl!! else image.url
+                2 -> safeFallbackUrl ?: image.url
                 else -> image.previewUrl
             }
             val includeReferer = when (strategyIndex) {
@@ -770,10 +896,10 @@ private fun GalleryImageCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!errorDetail.isNullOrBlank()) {
+                    errorDetail?.takeIf { it.isNotBlank() }?.let { detail ->
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = errorDetail!!,
+                            text = detail,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                             maxLines = 1,

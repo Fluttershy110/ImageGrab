@@ -78,7 +78,9 @@
 
     <!-- Mini Browser -->
     <string name="mini_browser_title">Mini Browser</string>
-    <string name="mini_browser_grab_btn">Grab Images from This Page</string>
+    <string name="mini_browser_grab_btn">Grab Gallery (with Session)</string>
+    <string name="mini_browser_pagination_detected">Multi-page gallery detected — pages will be crawled automatically</string>
+    <string name="mini_browser_renderer_recovered">Browser renderer restarted — please reopen Mini Browser if needed</string>
     <string name="mini_browser_loading">Loading page…</string>
 
     <!-- Fullscreen Viewer -->
@@ -469,5 +471,50 @@
     <string name="queue_status_cancelled">Cancelled</string>
     <string name="btn_copy_log">Copy</string>
     <string name="toast_log_copied">Copied to clipboard</string>
+
+    <!-- Proxy -->
+    <string name="proxy_section_title">Proxy</string>
+    <string name="proxy_enable_title">Enable Proxy</string>
+    <string name="proxy_enable_desc">Route OkHttp and image loading through HTTP or SOCKS5 proxy</string>
+    <string name="proxy_mode_label">Routing mode</string>
+    <string name="proxy_mode_global">Global</string>
+    <string name="proxy_mode_per_domain">Per-Domain</string>
+    <string name="proxy_per_domain_hint">Normal websites stay Direct. Choose “Proxy” per domain (for geo-restricted sites) inside a domain profile or gallery overrides. HTTP 429 / Error 1015 never triggers automatic proxy failover.</string>
+    <string name="proxy_type_label">Proxy type</string>
+    <string name="proxy_local_preset">Local (127.0.0.1)</string>
+    <string name="proxy_host_label">Host</string>
+    <string name="proxy_port_label">Port</string>
+    <string name="proxy_username_label">Username (optional)</string>
+    <string name="proxy_password_label">Password (optional)</string>
+    <string name="proxy_test_btn">Test Proxy</string>
+    <string name="proxy_test_ok">%1$d ms • Connected</string>
+    <string name="proxy_test_fail">Failed: %1$s</string>
+    <string name="overrides_use_proxy_title">Use Proxy for this domain</string>
+    <string name="overrides_use_proxy_desc">Choose Direct for normal sites or Proxy for geo-restricted sites. Never switches automatically on HTTP 429 / Error 1015.</string>
+    <string name="overrides_proxy_default">Default</string>
+    <string name="overrides_proxy_direct">Direct</string>
+    <string name="overrides_proxy_use">Proxy</string>
+    <string name="gallery_rescan">Rescan</string>
+    <string name="scan_streamed_count">%1$d images shown so far</string>
+
+    <!-- Stability & Diagnostics -->
+    <string name="security_verify_title">Security verification required</string>
+    <string name="security_verify_desc">This site showed a bot-protection check. Open it in Mini Browser once to pass verification and sync cookies.</string>
+    <string name="gallery_skipped_banner">%1$d found — %2$d items blocked or skipped (try Mini Browser or Cautious profile)</string>
+    <string name="troubleshoot_crash_log_title">Last Crash Log</string>
+    <string name="troubleshoot_crash_log_empty">No crashes recorded.</string>
+    <string name="troubleshoot_crash_log_clear">Clear</string>
+    <string name="troubleshoot_crash_log_cleared_toast">Crash log cleared</string>
+    <string name="rate_limit_error_title">Website paused requests (HTTP 429 / Error 1015)</string>
+    <string name="rate_limit_error_desc">The website temporarily limited requests from this connection, so ImageGrab paused to respect the site\'s limit. ImageGrab will not switch IPs or retry automatically.</string>
+    <string name="rate_limit_error_desc_retry_after">The website temporarily limited requests from this connection (suggested wait: ~%1$d s), so ImageGrab paused to respect the site\'s limit. ImageGrab will not switch IPs or retry automatically.</string>
+    <string name="rate_limit_guidance">What you can do manually:\n• Wait a bit and retry later\n• Switch to the Cautious profile (slower, fewer requests)\n• Open the page normally in Mini Browser or adjust your network / per-domain proxy settings</string>
+    <string name="gallery_rate_limited_banner">Saved %1$d images before pausing — %2$d remaining items were skipped because the website limited requests (HTTP 429 / Error 1015). ImageGrab stopped to respect the limit and will not switch IPs automatically.</string>
+    <string name="rate_limit_action_retry_later">Retry Later</string>
+    <string name="rate_limit_action_cautious">Use Cautious Profile</string>
+    <string name="rate_limit_action_network_settings">Network / Proxy Settings</string>
+    <string name="rate_limit_cautious_saved_toast">Cautious profile saved for %1$s</string>
+    <string name="rate_limit_cautious_saved_generic_toast">Cautious profile saved for this domain</string>
 </resources>
+
 

@@ -1,10 +1,17 @@
 package io.github.amirgamet1144.imagegrab.data.network
 
 import io.github.amirgamet1144.imagegrab.domain.model.AppPreferences
+import io.github.amirgamet1144.imagegrab.domain.model.GalleryOverrides
+import io.github.amirgamet1144.imagegrab.domain.model.ProxyConfig
+import io.github.amirgamet1144.imagegrab.domain.model.ProxyMode
+import io.github.amirgamet1144.imagegrab.domain.model.ProxyType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -14,14 +21,28 @@ import okhttp3.Response
 import okhttp3.internal.http2.StreamResetException
 import java.io.EOFException
 import java.io.IOException
+import java.net.Authenticator
+import java.net.InetSocketAddress
+import java.net.PasswordAuthentication
 import java.net.ProtocolException
+import java.net.Proxy
 import java.net.SocketException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+data class ProxyTestResult(
+    val ok: Boolean,
+    val latencyMs: Long = 0L,
+    val statusCode: Int? = null,
+    val error: String? = null
+)
+
 object HttpClientProvider {
     @Volatile
     var currentPrefs: AppPreferences = AppPreferences()
+
+    @Volatile
+    var domainOverrides: Map<String, GalleryOverrides> = emptyMap()
 
     @Volatile
     var forceHttp1SafeMode: Boolean = false
@@ -30,6 +51,45 @@ object HttpClientProvider {
         get() = currentPrefs.resolvedUserAgent()
 
     private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
+    private val verifiedDomainUserAgents = ConcurrentHashMap<String, String>()
+    private val proxyClientCache = ConcurrentHashMap<String, OkHttpClient>()
+    private val proxyHttp1ClientCache = ConcurrentHashMap<String, OkHttpClient>()
+    private val socksAuthLock = Any()
+
+    @Volatile
+    private var socksAuthTarget: Triple<String, Int, PasswordAuthentication>? = null
+
+    fun registerVerifiedSessionUserAgent(url: String, userAgent: String?) {
+        val cleanUa = userAgent?.trim().orEmpty()
+        if (cleanUa.isEmpty()) return
+        val httpUrl = url.toHttpUrlOrNull() ?: return
+        val normalizedHost = httpUrl.host.lowercase().removePrefix("www.")
+        if (normalizedHost.isNotBlank()) {
+            verifiedDomainUserAgents[normalizedHost] = cleanUa
+        }
+        val baseDomain = httpUrl.topPrivateDomain()?.lowercase()?.removePrefix("www.")
+        if (!baseDomain.isNullOrBlank()) {
+            verifiedDomainUserAgents[baseDomain] = cleanUa
+        }
+    }
+
+    fun resolveUserAgentForUrl(url: String?): String {
+        val httpUrl = url?.toHttpUrlOrNull()
+        if (httpUrl != null && verifiedDomainUserAgents.isNotEmpty()) {
+            val host = httpUrl.host.lowercase()
+            val normalizedHost = host.removePrefix("www.")
+            verifiedDomainUserAgents[normalizedHost]?.let { return it }
+            val baseDomain = httpUrl.topPrivateDomain()?.lowercase()?.removePrefix("www.")
+            if (!baseDomain.isNullOrBlank()) {
+                verifiedDomainUserAgents[baseDomain]?.let { return it }
+            }
+            val matched = verifiedDomainUserAgents.entries.firstOrNull { (domain, _) ->
+                normalizedHost == domain || normalizedHost.endsWith(".$domain")
+            }
+            if (matched != null) return matched.value
+        }
+        return currentPrefs.resolvedUserAgent()
+    }
 
     val cookieJar: CookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
@@ -62,7 +122,7 @@ object HttpClientProvider {
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .cookieJar(cookieJar)
-            .connectionPool(ConnectionPool(5, 30, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(8, 60, TimeUnit.SECONDS))
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -86,6 +146,113 @@ object HttpClientProvider {
             .build()
     }
 
+    @Volatile
+    var activeDomainProxyOverride: Pair<String, Boolean>? = null
+
+    fun resolveProxyForUrl(url: String): ProxyConfig? {
+        val cfg = currentPrefs.proxyConfig
+        if (!cfg.isUsable) return null
+        val host = url.toHttpUrlOrNull()?.host?.lowercase()?.removePrefix("www.").orEmpty()
+        val sessionOv = activeDomainProxyOverride
+        val matchedSessionUseProxy = if (sessionOv != null && host.isNotBlank() &&
+            (host == sessionOv.first || host.endsWith(".${sessionOv.first}"))
+        ) {
+            sessionOv.second
+        } else null
+        val matchedUseProxy = matchedSessionUseProxy ?: if (host.isNotBlank()) {
+            (domainOverrides[host] ?: domainOverrides.entries.firstOrNull { (k, _) ->
+                host.endsWith(".$k")
+            }?.value)?.useProxy
+        } else null
+        return when (cfg.mode) {
+            ProxyMode.GLOBAL -> if (matchedUseProxy == false) null else cfg
+            ProxyMode.PER_DOMAIN -> if (matchedUseProxy == true) cfg else null
+        }
+    }
+
+    private fun ensureSocksAuthenticator(cfg: ProxyConfig) {
+        val user = cfg.username.trim()
+        if (cfg.type != ProxyType.SOCKS5 || user.isEmpty()) return
+        val host = cfg.host.trim().lowercase()
+        val auth = PasswordAuthentication(user, cfg.password.toCharArray())
+        synchronized(socksAuthLock) {
+            socksAuthTarget = Triple(host, cfg.port, auth)
+            Authenticator.setDefault(object : Authenticator() {
+                override fun getPasswordAuthentication(): PasswordAuthentication? {
+                    val target = socksAuthTarget ?: return null
+                    if (requestorType == RequestorType.PROXY || requestingPort == target.second) {
+                        val reqHost = requestingHost?.lowercase().orEmpty()
+                        if (reqHost.isBlank() || reqHost == target.first) {
+                            return target.third
+                        }
+                    }
+                    return null
+                }
+            })
+        }
+    }
+
+    private fun buildProxyClient(cfg: ProxyConfig, http1Only: Boolean): OkHttpClient {
+        val proxyType = when (cfg.type) {
+            ProxyType.HTTP -> Proxy.Type.HTTP
+            ProxyType.SOCKS5 -> Proxy.Type.SOCKS
+        }
+        val address = InetSocketAddress.createUnresolved(cfg.host.trim(), cfg.port.coerceIn(1, 65535))
+        val proxy = Proxy(proxyType, address)
+        ensureSocksAuthenticator(cfg)
+
+        val base = if (http1Only) http1FallbackClient else client
+        val builder = base.newBuilder().proxy(proxy)
+        val user = cfg.username.trim()
+        if (cfg.type == ProxyType.HTTP && user.isNotEmpty()) {
+            val credential = Credentials.basic(user, cfg.password)
+            builder.proxyAuthenticator { _, response ->
+                if (response.request.header("Proxy-Authorization") != null) {
+                    null
+                } else {
+                    response.request.newBuilder()
+                        .header("Proxy-Authorization", credential)
+                        .build()
+                }
+            }
+        }
+        return builder.build()
+    }
+
+    fun clientForUrl(url: String, timeoutSec: Int = currentPrefs.deepScanTimeoutSec): OkHttpClient {
+        val resolved = resolveProxyForUrl(url)
+        val base = if (resolved == null) {
+            client
+        } else {
+            proxyClientCache.getOrPut(resolved.cacheKey) {
+                buildProxyClient(resolved, http1Only = false)
+            }
+        }
+        val clamped = timeoutSec.coerceIn(5, 60).toLong()
+        return base.newBuilder()
+            .connectTimeout(clamped, TimeUnit.SECONDS)
+            .readTimeout(clamped, TimeUnit.SECONDS)
+            .writeTimeout(clamped, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun http1FallbackClientForUrl(url: String, timeoutSec: Int = currentPrefs.deepScanTimeoutSec): OkHttpClient {
+        val resolved = resolveProxyForUrl(url)
+        val base = if (resolved == null) {
+            http1FallbackClient
+        } else {
+            proxyHttp1ClientCache.getOrPut(resolved.cacheKey) {
+                buildProxyClient(resolved, http1Only = true)
+            }
+        }
+        val clamped = timeoutSec.coerceIn(5, 60).toLong()
+        return base.newBuilder()
+            .connectTimeout(clamped, TimeUnit.SECONDS)
+            .readTimeout(clamped, TimeUnit.SECONDS)
+            .writeTimeout(clamped, TimeUnit.SECONDS)
+            .build()
+    }
+
     fun clientForTimeout(timeoutSec: Int = currentPrefs.deepScanTimeoutSec): OkHttpClient {
         val clamped = timeoutSec.coerceIn(5, 60).toLong()
         return client.newBuilder()
@@ -102,6 +269,37 @@ object HttpClientProvider {
             .readTimeout(clamped, TimeUnit.SECONDS)
             .writeTimeout(clamped, TimeUnit.SECONDS)
             .build()
+    }
+
+    suspend fun testProxyConnection(config: ProxyConfig): ProxyTestResult = withContext(Dispatchers.IO) {
+        if (config.host.trim().isBlank() || config.port !in 1..65535) {
+            return@withContext ProxyTestResult(ok = false, error = "Invalid host or port")
+        }
+        val startMs = System.currentTimeMillis()
+        try {
+            val testClient = buildProxyClient(config.copy(enabled = true), http1Only = false)
+                .newBuilder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder()
+                .url("https://www.google.com/generate_204")
+                .header("User-Agent", currentPrefs.resolvedUserAgent())
+                .build()
+            testClient.newCall(req).execute().use { res ->
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                ProxyTestResult(
+                    ok = res.isSuccessful || res.code == 204 || res.code in 200..399,
+                    latencyMs = elapsed,
+                    statusCode = res.code,
+                    error = if (res.code >= 400) "HTTP ${res.code}" else null
+                )
+            }
+        } catch (t: Throwable) {
+            val safeError = (t.localizedMessage ?: t.javaClass.simpleName)
+                .let { msg -> if (config.password.isNotEmpty()) msg.replace(config.password, "***") else msg }
+            ProxyTestResult(ok = false, error = safeError)
+        }
     }
 
     fun withConnectionClose(request: Request): Request =
@@ -140,18 +338,34 @@ object HttpClientProvider {
         accept: String = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         extraHeaders: Map<String, String> = emptyMap(),
         headOnly: Boolean = false,
-        includeReferer: Boolean = true
+        includeReferer: Boolean = true,
+        isDocumentRequest: Boolean = false
     ): Request {
         val prefs = currentPrefs
         syncWebViewCookiesForUrl(url)
+        val hasReferer = includeReferer && prefs.sendRefererHeader && !referer.isNullOrBlank()
+        val secFetchSite = if (!hasReferer) {
+            "none"
+        } else {
+            val reqHost = url.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+            val refHost = referer?.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+            if (reqHost.isNotBlank() && reqHost == refHost) "same-origin" else "cross-site"
+        }
         return Request.Builder()
             .url(url)
             .apply { if (headOnly) head() }
-            .header("User-Agent", prefs.resolvedUserAgent())
+            .header("User-Agent", resolveUserAgentForUrl(url))
             .header("Accept", accept)
             .header("Accept-Language", "en-US,en;q=0.9")
             .apply {
-                if (includeReferer && prefs.sendRefererHeader && !referer.isNullOrBlank()) {
+                if (isDocumentRequest) {
+                    header("Sec-Fetch-Dest", "document")
+                    header("Sec-Fetch-Mode", "navigate")
+                    header("Sec-Fetch-Site", secFetchSite)
+                    header("Sec-Fetch-User", "?1")
+                    header("Upgrade-Insecure-Requests", "1")
+                }
+                if (hasReferer && referer != null) {
                     header("Referer", referer)
                 }
                 extraHeaders.forEach { (k, v) -> header(k, v) }
@@ -171,6 +385,27 @@ object HttpClientProvider {
             val targetMs = fmt.parse(raw)?.time ?: return@runCatching null
             (targetMs - System.currentTimeMillis()).coerceIn(500L, 20_000L)
         }.getOrNull()
+    }
+
+    fun parseRetryAfterSeconds(headerValue: String?): Int? {
+        val raw = headerValue?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val seconds = raw.toLongOrNull()
+        if (seconds != null && seconds >= 0L) {
+            return seconds.coerceIn(1L, 3600L).toInt()
+        }
+        return runCatching {
+            val fmt = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
+            val targetMs = fmt.parse(raw)?.time ?: return@runCatching null
+            ((targetMs - System.currentTimeMillis()) / 1000L).coerceIn(1L, 3600L).toInt()
+        }.getOrNull()
+    }
+
+    fun isRateLimitBody(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val lower = text.lowercase()
+        return lower.contains("error 1015") ||
+            lower.contains("you are being rate limited")
     }
 
     fun exponentialBackoffMs(
@@ -193,12 +428,18 @@ object HttpClientProvider {
         request: Request,
         timeoutSec: Int = currentPrefs.deepScanTimeoutSec,
         maxRetries: Int = currentPrefs.maxRetries,
+        preemptiveHttp1Close: Boolean = forceHttp1SafeMode,
+        retryOn429: Boolean = true,
+        onStatusCode: ((Int) -> Unit)? = null,
+        onRetryAfterHeader: ((String?) -> Unit)? = null,
+        onErrorBodySample: ((statusCode: Int, sample: String) -> Unit)? = null,
         block: (Response) -> T?
     ): T? {
-        val okClient = clientForTimeout(timeoutSec)
-        val fallbackClient = http1FallbackClientForTimeout(timeoutSec)
+        val urlStr = request.url.toString()
+        val okClient = clientForUrl(urlStr, timeoutSec)
+        val fallbackClient = http1FallbackClientForUrl(urlStr, timeoutSec)
         val totalAttempts = maxRetries.coerceIn(0, 5) + 1
-        var useHttp1Close = forceHttp1SafeMode
+        var useHttp1Close = preemptiveHttp1Close
         var lastError: Throwable? = null
         for (attempt in 0 until totalAttempts) {
             var retryAfterHeader: String? = null
@@ -206,14 +447,24 @@ object HttpClientProvider {
             val activeRequest = if (useHttp1Close) withConnectionClose(request) else request
             try {
                 activeClient.newCall(activeRequest).execute().use { res ->
+                    onStatusCode?.invoke(res.code)
                     if (res.isSuccessful || res.code == 206) {
                         return block(res)
                     }
-                    // Retry transient status codes
+                    retryAfterHeader = res.header("Retry-After")
+                    onRetryAfterHeader?.invoke(retryAfterHeader)
+                    if (onErrorBodySample != null && res.code in listOf(403, 429, 503)) {
+                        val sample = runCatching { res.peekBody(8192L).string() }.getOrDefault("")
+                        if (sample.isNotBlank()) {
+                            onErrorBodySample(res.code, sample)
+                        }
+                    }
+                    if (res.code == 429 && !retryOn429) {
+                        return null
+                    }
                     if (res.code !in listOf(429, 500, 502, 503, 504)) {
                         return null
                     }
-                    retryAfterHeader = res.header("Retry-After")
                 }
             } catch (e: IOException) {
                 lastError = e
@@ -221,10 +472,21 @@ object HttpClientProvider {
                     useHttp1Close = true
                     runCatching {
                         fallbackClient.newCall(withConnectionClose(request)).execute().use { res ->
+                            onStatusCode?.invoke(res.code)
                             if (res.isSuccessful || res.code == 206) {
                                 return block(res)
                             }
                             retryAfterHeader = res.header("Retry-After")
+                            onRetryAfterHeader?.invoke(retryAfterHeader)
+                            if (onErrorBodySample != null && res.code in listOf(403, 429, 503)) {
+                                val sample = runCatching { res.peekBody(8192L).string() }.getOrDefault("")
+                                if (sample.isNotBlank()) {
+                                    onErrorBodySample(res.code, sample)
+                                }
+                            }
+                            if (res.code == 429 && !retryOn429) {
+                                return null
+                            }
                         }
                     }.onFailure { lastError = it }
                 }
@@ -238,6 +500,7 @@ object HttpClientProvider {
 
     fun clearCookies() {
         cookieStore.clear()
+        verifiedDomainUserAgents.clear()
         runCatching {
             android.webkit.CookieManager.getInstance().removeAllCookies(null)
             android.webkit.CookieManager.getInstance().flush()
@@ -318,15 +581,22 @@ object HttpClientProvider {
         synchronized(errorLogBuffer) { errorLogBuffer.clear() }
     }
 
-    fun syncWebViewCookiesForUrl(url: String) {
+    fun syncWebViewCookiesForUrl(url: String, flushFirst: Boolean = false) {
         if (!currentPrefs.cookiesEnabled) return
         val httpUrl = url.toHttpUrlOrNull() ?: return
         runCatching {
             val cm = android.webkit.CookieManager.getInstance()
+            if (flushFirst) {
+                cm.flush()
+            }
             val candidates = linkedSetOf(
                 url,
                 "${httpUrl.scheme}://${httpUrl.host}/"
             )
+            val bareHost = httpUrl.host.lowercase().removePrefix("www.")
+            if (bareHost.isNotBlank() && bareHost != httpUrl.host.lowercase()) {
+                candidates.add("${httpUrl.scheme}://$bareHost/")
+            }
             val topDomain = httpUrl.topPrivateDomain()
             if (!topDomain.isNullOrBlank() && topDomain != httpUrl.host) {
                 candidates.add("${httpUrl.scheme}://$topDomain/")

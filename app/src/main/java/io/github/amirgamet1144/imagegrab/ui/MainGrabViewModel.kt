@@ -13,6 +13,7 @@ import io.github.amirgamet1144.imagegrab.data.extraction.ImageExtractor
 import io.github.amirgamet1144.imagegrab.data.extraction.JsExtractedCandidate
 import io.github.amirgamet1144.imagegrab.data.extraction.SpriteCropHelper
 import io.github.amirgamet1144.imagegrab.data.extraction.UrlUtils
+import io.github.amirgamet1144.imagegrab.data.extraction.WebViewExtractResult
 import io.github.amirgamet1144.imagegrab.data.local.GalleryHistoryEntity
 import io.github.amirgamet1144.imagegrab.data.local.SettingsJsonCodec
 import io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider
@@ -20,6 +21,7 @@ import io.github.amirgamet1144.imagegrab.domain.model.AppLanguage
 import io.github.amirgamet1144.imagegrab.domain.model.AppPreferences
 import io.github.amirgamet1144.imagegrab.domain.model.BatchQueueRecipe
 import io.github.amirgamet1144.imagegrab.domain.model.BatchQueueState
+import io.github.amirgamet1144.imagegrab.domain.model.BuiltInSiteProfiles
 import io.github.amirgamet1144.imagegrab.domain.model.ColorPaletteSeed
 import io.github.amirgamet1144.imagegrab.domain.model.DeepScanMode
 import io.github.amirgamet1144.imagegrab.domain.model.DeepScanResultMode
@@ -37,7 +39,9 @@ import io.github.amirgamet1144.imagegrab.domain.model.InputMode
 import io.github.amirgamet1144.imagegrab.domain.model.MaxWidthOption
 import io.github.amirgamet1144.imagegrab.domain.model.OutputFormat
 import io.github.amirgamet1144.imagegrab.domain.model.ProjectNameMode
+import io.github.amirgamet1144.imagegrab.domain.model.ProxyConfig
 import io.github.amirgamet1144.imagegrab.domain.model.QualityPreset
+import io.github.amirgamet1144.imagegrab.domain.model.ScanErrorCodes
 import io.github.amirgamet1144.imagegrab.domain.model.ScanPhase
 import io.github.amirgamet1144.imagegrab.domain.model.ScanState
 import io.github.amirgamet1144.imagegrab.domain.model.SiteProfilePreset
@@ -57,6 +61,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class GalleryFilterState(
@@ -110,8 +115,9 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
 
     private var lastDismissedClipboardUrl: String? = null
     private var scanJob: Job? = null
+    @Volatile
     private var lastGalleryLinks: List<Pair<String, String>> = emptyList()
-    private val scannedGalleryKeys: MutableSet<String> = LinkedHashSet()
+    private val scannedGalleryKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     val domainProfiles: StateFlow<Map<String, GalleryOverrides>> = prefsRepo.domainProfilesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
@@ -138,14 +144,58 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
     private val reported403ImageIds = mutableSetOf<String>()
     private val _coilErrorCounts = MutableStateFlow(0 to 0) // Pair(resetOrThrottleCount, forbidden403Count)
 
+    private val galleryCacheLock = Any()
+    private val galleryResultCache = object : LinkedHashMap<String, ScanState.Success>(12, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ScanState.Success>?): Boolean =
+            size > 10
+    }
+
+    private fun getCachedGallery(url: String): ScanState.Success? {
+        val key = normalizedCompareUrl(url)
+        return synchronized(galleryCacheLock) { galleryResultCache[key] }
+    }
+
+    private fun putCachedGallery(state: ScanState.Success) {
+        if (!state.sourceUrl.startsWith("http", ignoreCase = true) || state.images.isEmpty()) return
+        val key = normalizedCompareUrl(state.sourceUrl)
+        synchronized(galleryCacheLock) {
+            galleryResultCache[key] = state
+        }
+    }
+
     fun effectivePreferences(): AppPreferences = _activeOverrides.value.applyTo(preferences.value)
 
     private fun normalizeDomainKey(rawUrl: String): String =
         UrlUtils.extractDomain(rawUrl).trim().lowercase().removePrefix("www.")
 
-    private fun syncHttpClient() {
+    private fun resolveActiveProxyOverrideForUrl(rawUrl: String, ov: GalleryOverrides): Pair<String, Boolean>? {
+        val useProxy = ov.useProxy ?: return null
+        val host = normalizeDomainKey(rawUrl)
+        return if (host.isNotBlank()) host to useProxy else null
+    }
+
+    init {
+        viewModelScope.launch {
+            combine(preferences, domainProfiles, _activeOverrides) { prefs, domains, ov ->
+                Triple(prefs, domains, ov)
+            }.collect { (prefs, domains, ov) ->
+                HttpClientProvider.currentPrefs = ov.applyTo(prefs)
+                HttpClientProvider.domainOverrides = domains
+                HttpClientProvider.forceHttp1SafeMode = ov.http1SafeMode == true
+                val activeUrl = (_scanState.value as? ScanState.Success)?.sourceUrl
+                    ?: (_scanState.value as? ScanState.Scanning)?.activeUrl
+                    ?: _urlInput.value
+                HttpClientProvider.activeDomainProxyOverride = resolveActiveProxyOverrideForUrl(activeUrl, ov)
+            }
+        }
+    }
+
+    private fun syncHttpClient(targetUrl: String = _urlInput.value) {
+        val ov = _activeOverrides.value
         HttpClientProvider.currentPrefs = effectivePreferences()
-        HttpClientProvider.forceHttp1SafeMode = _activeOverrides.value.http1SafeMode == true
+        HttpClientProvider.domainOverrides = domainProfiles.value
+        HttpClientProvider.forceHttp1SafeMode = ov.http1SafeMode == true
+        HttpClientProvider.activeDomainProxyOverride = resolveActiveProxyOverrideForUrl(targetUrl, ov)
     }
 
     private fun normalizedCompareUrl(url: String): String =
@@ -324,14 +374,18 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         startUrlExtraction(url)
     }
 
-    fun startUrlExtraction(rawUrl: String = _urlInput.value, keepOverrides: Boolean = false) {
+    fun startUrlExtraction(
+        rawUrl: String = _urlInput.value,
+        keepOverrides: Boolean = false,
+        forceRefresh: Boolean = false
+    ) {
         val normalized = UrlUtils.normalizeInputUrl(rawUrl)
         if (normalized == null) {
             _scanState.value = ScanState.Error("INVALID_URL", rawUrl)
             return
         }
         _urlInput.value = normalized
-        if (!keepOverrides && isActivelyScanningUrl(normalized)) {
+        if (!keepOverrides && !forceRefresh && isActivelyScanningUrl(normalized)) {
             return
         }
         if (!keepOverrides) {
@@ -353,7 +407,25 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             }
         }
         val prefs = effectivePreferences()
-        syncHttpClient()
+        syncHttpClient(normalized)
+
+        // Instant open from in-memory LRU cache (last 10 galleries) unless explicit rescan requested
+        if (!forceRefresh && !keepOverrides) {
+            val cached = getCachedGallery(normalized)
+            if (cached != null) {
+                scanJob?.cancel()
+                _scanState.value = cached
+                _filterState.value = _filterState.value.copy(
+                    formatFilter = null,
+                    searchQuery = "",
+                    sortOption = SortOption.ORIGINAL
+                )
+                viewModelScope.launch {
+                    _isCurrentBookmarked.value = historyRepo.isBookmarked(cached.sourceUrl)
+                }
+                return
+            }
+        }
 
         scannedGalleryKeys.clear()
         lastGalleryLinks = emptyList()
@@ -381,7 +453,16 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     return@launch
                 }
 
-                val html = extractor.fetchHtml(normalized, prefs = prefs)
+                val fetchResult = extractor.fetchHtmlWithStatus(normalized, prefs = prefs)
+                if (fetchResult.isRateLimited) {
+                    _scanState.value = ScanState.Error(
+                        message = ScanErrorCodes.RATE_LIMITED,
+                        targetUrl = normalized,
+                        retryAfterSec = fetchResult.retryAfterSec
+                    )
+                    return@launch
+                }
+                val html = fetchResult.html
                 var pageTitle = UrlUtils.extractDomain(normalized)
                 var workingImages = emptyList<ExtractedImage>()
                 var galleryLinks = emptyList<Pair<String, String>>()
@@ -390,6 +471,9 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                 var usedDeep = false
                 var stoppedAtMaxPages = false
                 var scannedIndexPages = 0
+                var skippedGalleryLinks = 0
+                var rateLimitedInScan = false
+                var htmlHasChallenge = false
 
                 if (!html.isNullOrBlank()) {
                     _scanState.value = ScanState.Scanning(
@@ -401,6 +485,12 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     workingImages = parsed.images
                     galleryLinks = parsed.galleryLinks
                     paginationUrls = parsed.paginationUrls
+
+                    htmlHasChallenge = HeadlessWebViewExtractor.isSecurityChallengeContent(html)
+                    if (htmlHasChallenge && workingImages.count { !it.isTrackingPixel } <= 1) {
+                        _scanState.value = ScanState.Error(ScanErrorCodes.SECURITY_VERIFICATION_REQUIRED, normalized)
+                        return@launch
+                    }
 
                     // Automatic multi-page gallery index crawler
                     if (prefs.deepScanEnabled && prefs.deepScanAllPages && paginationUrls.isNotEmpty() && prefs.deepScanMaxPages > 1) {
@@ -435,31 +525,60 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                         if (shouldDeepScan) {
                             val targetSlice = if (prefs.deepScanUnlimited) galleryLinks else galleryLinks.take(prefs.deepScanLimit.coerceIn(5, 500))
                             val totalTargets = targetSlice.size
+                            val streamLock = Any()
+                            val streamBuffer = workingImages.toMutableList()
+                            val streamKeys = streamBuffer.mapTo(mutableSetOf()) { it.url.substringBefore('#') }
+                            val baseCount = workingImages.size
                             _scanState.value = ScanState.Scanning(
                                 phase = ScanPhase.DEEP_SCANNING,
                                 indexPageCurrent = totalIdxPages,
                                 indexPageTotal = totalIdxPages,
                                 currentPage = 0,
                                 totalPages = totalTargets,
-                                foundSoFar = workingImages.size,
-                                activeUrl = normalized
+                                foundSoFar = baseCount,
+                                activeUrl = normalized,
+                                streamedImages = workingImages
                             )
-                            val deepImages = extractor.deepScanGalleryLinks(
+                            val deepBatch = extractor.deepScanGalleryLinksWithStats(
                                 galleryLinks = galleryLinks,
                                 sourceUrl = normalized,
                                 prefs = prefs,
                                 onProgress = { scanned, total, foundDeep ->
-                                    _scanState.value = ScanState.Scanning(
-                                        phase = ScanPhase.DEEP_SCANNING,
-                                        indexPageCurrent = totalIdxPages,
-                                        indexPageTotal = totalIdxPages,
-                                        currentPage = scanned,
-                                        totalPages = total,
-                                        foundSoFar = workingImages.size + foundDeep,
-                                        activeUrl = normalized
-                                    )
+                                    _scanState.update { cur ->
+                                        if (cur is ScanState.Scanning && cur.activeUrl == normalized) {
+                                            cur.copy(
+                                                phase = ScanPhase.DEEP_SCANNING,
+                                                indexPageCurrent = totalIdxPages,
+                                                indexPageTotal = totalIdxPages,
+                                                currentPage = scanned,
+                                                totalPages = total,
+                                                foundSoFar = maxOf(cur.foundSoFar, baseCount + foundDeep)
+                                            )
+                                        } else cur
+                                    }
+                                },
+                                onImageFound = { newImg ->
+                                    val snapshot = synchronized(streamLock) {
+                                        if (streamKeys.add(newImg.url.substringBefore('#'))) {
+                                            streamBuffer.add(newImg)
+                                            streamBuffer.toList()
+                                        } else null
+                                    }
+                                    if (snapshot != null) {
+                                        _scanState.update { cur ->
+                                            if (cur is ScanState.Scanning && cur.activeUrl == normalized) {
+                                                cur.copy(
+                                                    foundSoFar = snapshot.size,
+                                                    streamedImages = snapshot
+                                                )
+                                            } else cur
+                                        }
+                                    }
                                 }
                             )
+                            val deepImages = deepBatch.images
+                            skippedGalleryLinks += deepBatch.skippedOrBlockedCount
+                            if (deepBatch.rateLimited) rateLimitedInScan = true
                             scannedGalleryKeys.addAll(targetSlice.map { it.first.substringBefore('#') })
                             if (deepImages.isNotEmpty()) {
                                 usedDeep = true
@@ -490,27 +609,56 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                         if (shouldDeepScan) {
                             val targetSlice = if (prefs.deepScanUnlimited) galleryLinks else galleryLinks.take(prefs.deepScanLimit.coerceIn(5, 500))
                             val totalTargets = targetSlice.size
+                            val streamLock = Any()
+                            val streamBuffer = workingImages.toMutableList()
+                            val streamKeys = streamBuffer.mapTo(mutableSetOf()) { it.url.substringBefore('#') }
+                            val baseCount = workingImages.size
                             _scanState.value = ScanState.Scanning(
                                 phase = ScanPhase.DEEP_SCANNING,
                                 currentPage = 0,
                                 totalPages = totalTargets,
-                                foundSoFar = workingImages.size,
-                                activeUrl = normalized
+                                foundSoFar = baseCount,
+                                activeUrl = normalized,
+                                streamedImages = workingImages
                             )
-                            val deepImages = extractor.deepScanGalleryLinks(
+                            val deepBatch = extractor.deepScanGalleryLinksWithStats(
                                 galleryLinks = galleryLinks,
                                 sourceUrl = normalized,
                                 prefs = prefs,
                                 onProgress = { scanned, total, foundDeep ->
-                                    _scanState.value = ScanState.Scanning(
-                                        phase = ScanPhase.DEEP_SCANNING,
-                                        currentPage = scanned,
-                                        totalPages = total,
-                                        foundSoFar = workingImages.size + foundDeep,
-                                        activeUrl = normalized
-                                    )
+                                    _scanState.update { cur ->
+                                        if (cur is ScanState.Scanning && cur.activeUrl == normalized) {
+                                            cur.copy(
+                                                phase = ScanPhase.DEEP_SCANNING,
+                                                currentPage = scanned,
+                                                totalPages = total,
+                                                foundSoFar = maxOf(cur.foundSoFar, baseCount + foundDeep)
+                                            )
+                                        } else cur
+                                    }
+                                },
+                                onImageFound = { newImg ->
+                                    val snapshot = synchronized(streamLock) {
+                                        if (streamKeys.add(newImg.url.substringBefore('#'))) {
+                                            streamBuffer.add(newImg)
+                                            streamBuffer.toList()
+                                        } else null
+                                    }
+                                    if (snapshot != null) {
+                                        _scanState.update { cur ->
+                                            if (cur is ScanState.Scanning && cur.activeUrl == normalized) {
+                                                cur.copy(
+                                                    foundSoFar = snapshot.size,
+                                                    streamedImages = snapshot
+                                                )
+                                            } else cur
+                                        }
+                                    }
                                 }
                             )
+                            val deepImages = deepBatch.images
+                            skippedGalleryLinks += deepBatch.skippedOrBlockedCount
+                            if (deepBatch.rateLimited) rateLimitedInScan = true
                             scannedGalleryKeys.addAll(targetSlice.map { it.first.substringBefore('#') })
                             if (deepImages.isNotEmpty()) {
                                 usedDeep = true
@@ -534,28 +682,44 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     workingImages = extractor.resolveOriginalUrls(workingImages, referer = normalized, prefs = prefs)
                 }
 
-                // Optional Hidden JS WebView fallback with configurable wait time
+                // Fall back to offscreen Chromium WebView only when user enabled it and no security verification challenge was detected
                 val nonTrackingCount = workingImages.count { !it.isTrackingPixel }
-                if (prefs.autoJsFallback && nonTrackingCount < 3) {
+                val shouldRunJsFallback = prefs.autoJsFallback &&
+                    !htmlHasChallenge &&
+                    !fetchResult.isRateLimited &&
+                    (fetchResult.isBlocked || html.isNullOrBlank() || nonTrackingCount < 3)
+                if (shouldRunJsFallback) {
                     _scanState.value = ScanState.Scanning(
                         phase = ScanPhase.JS_FALLBACK,
                         foundSoFar = workingImages.size,
                         activeUrl = normalized
                     )
-                    val jsCandidates = HeadlessWebViewExtractor.extractViaWebView(
+                    val jsResult = HeadlessWebViewExtractor.extractViaWebViewWithStatus(
                         context = app,
                         url = normalized,
                         jsWaitTimeMs = prefs.jsWaitTimeMs
                     )
-                    if (jsCandidates.isNotEmpty()) {
-                        usedJs = true
-                        val jsImages = extractor.fromJsCandidates(jsCandidates, normalized, ImageSourceType.JS_WEBVIEW)
-                        workingImages = extractor.mergeUniqueImages(workingImages, jsImages)
+                    HttpClientProvider.syncWebViewCookiesForUrl(normalized)
+                    when (jsResult) {
+                        is WebViewExtractResult.SecurityChallenge -> {
+                            if (workingImages.none { !it.isTrackingPixel }) {
+                                _scanState.value = ScanState.Error(ScanErrorCodes.SECURITY_VERIFICATION_REQUIRED, normalized)
+                                return@launch
+                            }
+                        }
+                        is WebViewExtractResult.Success -> {
+                            if (jsResult.candidates.isNotEmpty()) {
+                                usedJs = true
+                                val jsImages = extractor.fromJsCandidates(jsResult.candidates, normalized, ImageSourceType.JS_WEBVIEW)
+                                workingImages = extractor.mergeUniqueImages(workingImages, jsImages)
+                            }
+                        }
+                        WebViewExtractResult.Failed -> Unit
                     }
                 }
 
                 if (html.isNullOrBlank() && workingImages.isEmpty()) {
-                    _scanState.value = ScanState.Error("FETCH_FAILED", normalized)
+                    _scanState.value = ScanState.Error(fetchResult.errorMessage ?: "FETCH_FAILED", normalized)
                     return@launch
                 }
 
@@ -572,7 +736,9 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     remainingGalleryLinks = remainingCount,
                     stoppedAtMaxPages = stoppedAtMaxPages,
                     scannedGalleryPages = scannedIndexPages,
-                    maxGalleryPagesLimit = prefs.deepScanMaxPages
+                    maxGalleryPagesLimit = prefs.deepScanMaxPages,
+                    skippedGalleryLinks = skippedGalleryLinks,
+                    rateLimited = rateLimitedInScan
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -611,18 +777,44 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun ingestFromMiniBrowser(pageUrl: String, pageTitle: String, candidates: List<JsExtractedCandidate>) {
+    fun ingestFromMiniBrowser(
+        pageUrl: String,
+        pageTitle: String,
+        candidates: List<JsExtractedCandidate>,
+        pageHtml: String? = null
+    ) {
         val jsImages = extractor.fromJsCandidates(candidates, pageUrl, ImageSourceType.MINI_BROWSER)
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             try {
-                val prefs = preferences.value
-                HttpClientProvider.currentPrefs = prefs
+                val prefs = effectivePreferences()
+                syncHttpClient()
+                HttpClientProvider.syncWebViewCookiesForUrl(pageUrl, flushFirst = true)
                 val includeKws = UrlUtils.parseKeywords(prefs.deepScanIncludeKeywords)
                 val excludeKws = UrlUtils.parseKeywords(prefs.deepScanExcludeKeywords)
 
-                // Collect unique (subPageUrl, fallbackPreviewUrl) pairs so we can fetch full-res originals instead of 200x113 sprite tiles
+                val parsedFromHtml = if (!pageHtml.isNullOrBlank()) {
+                    extractor.parseDocument(pageHtml, pageUrl, ImageSourceType.MINI_BROWSER, prefs = prefs)
+                } else {
+                    null
+                }
+
+                var workingImages = if (parsedFromHtml != null && parsedFromHtml.images.isNotEmpty()) {
+                    extractor.mergeUniqueImages(jsImages, parsedFromHtml.images)
+                } else {
+                    jsImages
+                }
+                val resolvedTitle = pageTitle.ifBlank {
+                    parsedFromHtml?.pageTitle?.takeIf { it.isNotBlank() } ?: UrlUtils.extractDomain(pageUrl)
+                }
+
                 val linkedTargetsMap = LinkedHashMap<String, String>()
+                parsedFromHtml?.galleryLinks?.forEach { (subPage, thumb) ->
+                    val clean = subPage.substringBefore('#')
+                    if (clean.isNotBlank()) {
+                        linkedTargetsMap.putIfAbsent(clean, thumb)
+                    }
+                }
                 jsImages.forEach { img ->
                     val subPage = img.pageUrl?.trim().orEmpty()
                     if (subPage.isNotBlank() && UrlUtils.isLikelySubPageLink(
@@ -637,46 +829,133 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                         linkedTargetsMap.putIfAbsent(subPage.substringBefore('#'), fallbackThumb)
                     }
                 }
-                val linkedTargets = linkedTargetsMap.entries.map { it.key to it.value }
-                lastGalleryLinks = linkedTargets
-                scannedGalleryKeys.clear()
-
-                var workingImages = jsImages
+                var linkedTargets = linkedTargetsMap.entries.map { it.key to it.value }
                 var usedDeep = false
+                var skippedGalleryLinks = 0
+                var stoppedAtMaxPages = false
+                var scannedIndexPages = 0
 
-                // Automatically deep-scan captured sub-pages when Deep Scan is enabled
-                if (prefs.deepScanEnabled && linkedTargets.isNotEmpty()) {
-                    val targetSlice = if (prefs.deepScanUnlimited) linkedTargets else linkedTargets.take(prefs.deepScanLimit.coerceIn(5, 500))
-                    val totalTargets = targetSlice.size
-                    _scanState.value = ScanState.Scanning(
-                        phase = ScanPhase.DEEP_SCANNING,
-                        currentPage = 0,
-                        totalPages = totalTargets,
-                        foundSoFar = 0,
-                        activeUrl = pageUrl
-                    )
-                    val deepImages = extractor.deepScanGalleryLinks(
+                val paginationUrls = parsedFromHtml?.paginationUrls.orEmpty()
+                if (prefs.deepScanEnabled && prefs.deepScanAllPages && paginationUrls.isNotEmpty() && prefs.deepScanMaxPages > 1) {
+                    val firstParsedSeed = io.github.amirgamet1144.imagegrab.data.extraction.PageParseResult(
+                        pageTitle = resolvedTitle,
+                        images = workingImages,
                         galleryLinks = linkedTargets,
-                        sourceUrl = pageUrl,
+                        paginationUrls = paginationUrls
+                    )
+                    val crawlResult = extractor.crawlGalleryIndexPages(
+                        startUrl = pageUrl,
+                        firstParsed = firstParsedSeed,
                         prefs = prefs,
-                        onProgress = { scanned, total, foundDeep ->
+                        onIndexProgress = { scannedIdx, totalIdx, uniqueItems ->
                             _scanState.value = ScanState.Scanning(
                                 phase = ScanPhase.DEEP_SCANNING,
-                                currentPage = scanned,
-                                totalPages = total,
-                                foundSoFar = foundDeep,
+                                indexPageCurrent = scannedIdx,
+                                indexPageTotal = totalIdx,
+                                currentPage = 0,
+                                totalPages = if (prefs.deepScanUnlimited) uniqueItems else uniqueItems.coerceAtMost(prefs.deepScanLimit),
+                                foundSoFar = workingImages.size,
                                 activeUrl = pageUrl
                             )
                         }
                     )
+                    linkedTargets = crawlResult.galleryLinks
+                    scannedIndexPages = crawlResult.pagesScanned
+                    stoppedAtMaxPages = crawlResult.stoppedAtMaxPages
+                    if (crawlResult.pageImages.isNotEmpty()) {
+                        workingImages = extractor.mergeUniqueImages(workingImages, crawlResult.pageImages)
+                    }
+                }
+
+                lastGalleryLinks = linkedTargets
+                scannedGalleryKeys.clear()
+                val basePageImages = workingImages
+
+                if (prefs.deepScanEnabled && linkedTargets.isNotEmpty()) {
+                    val targetSlice = if (prefs.deepScanUnlimited) linkedTargets else linkedTargets.take(prefs.deepScanLimit.coerceIn(5, 500))
+                    val totalTargets = targetSlice.size
+                    val streamLock = Any()
+                    val streamBuffer = basePageImages.toMutableList()
+                    val streamKeys = streamBuffer.mapTo(mutableSetOf()) { it.url.substringBefore('#') }
+                    val baseCount = basePageImages.size
+                    _scanState.value = ScanState.Scanning(
+                        phase = ScanPhase.DEEP_SCANNING,
+                        indexPageCurrent = scannedIndexPages,
+                        indexPageTotal = scannedIndexPages,
+                        currentPage = 0,
+                        totalPages = totalTargets,
+                        foundSoFar = baseCount,
+                        activeUrl = pageUrl,
+                        streamedImages = basePageImages
+                    )
+                    val deepBatch = extractor.deepScanGalleryLinksWithStats(
+                        galleryLinks = linkedTargets,
+                        sourceUrl = pageUrl,
+                        prefs = prefs,
+                        onProgress = { scanned, total, foundDeep ->
+                            _scanState.update { cur ->
+                                if (cur is ScanState.Scanning && cur.activeUrl == pageUrl) {
+                                    cur.copy(
+                                        phase = ScanPhase.DEEP_SCANNING,
+                                        indexPageCurrent = scannedIndexPages,
+                                        indexPageTotal = scannedIndexPages,
+                                        currentPage = scanned,
+                                        totalPages = total,
+                                        foundSoFar = maxOf(cur.foundSoFar, baseCount + foundDeep)
+                                    )
+                                } else cur
+                            }
+                        },
+                        onImageFound = { newImg ->
+                            val snapshot = synchronized(streamLock) {
+                                if (streamKeys.add(newImg.url.substringBefore('#'))) {
+                                    streamBuffer.add(newImg)
+                                    streamBuffer.toList()
+                                } else null
+                            }
+                            if (snapshot != null) {
+                                _scanState.update { cur ->
+                                    if (cur is ScanState.Scanning && cur.activeUrl == pageUrl) {
+                                        cur.copy(
+                                            foundSoFar = snapshot.size,
+                                            streamedImages = snapshot
+                                        )
+                                    } else cur
+                                }
+                            }
+                        }
+                    )
+                    val deepImages = deepBatch.images
+                    skippedGalleryLinks += deepBatch.skippedOrBlockedCount
+                    val rateLimitedMini = deepBatch.rateLimited
                     scannedGalleryKeys.addAll(targetSlice.map { it.first.substringBefore('#') })
                     if (deepImages.isNotEmpty()) {
                         usedDeep = true
                         workingImages = extractor.combineDeepScanResults(
                             deepImages = deepImages,
-                            pageImages = jsImages,
+                            pageImages = basePageImages,
                             resultMode = prefs.deepScanResultMode
                         )
+                    }
+                    if (rateLimitedMini) {
+                        val remainingMini = if (linkedTargets.isNotEmpty()) {
+                            linkedTargets.count { it.first.substringBefore('#') !in scannedGalleryKeys }
+                        } else 0
+                        finishScan(
+                            sourceUrl = pageUrl,
+                            pageTitle = resolvedTitle,
+                            images = workingImages,
+                            galleryLinkCount = linkedTargets.size,
+                            usedJs = true,
+                            usedDeep = usedDeep,
+                            remainingGalleryLinks = remainingMini,
+                            stoppedAtMaxPages = stoppedAtMaxPages,
+                            scannedGalleryPages = scannedIndexPages,
+                            maxGalleryPagesLimit = prefs.deepScanMaxPages,
+                            skippedGalleryLinks = skippedGalleryLinks,
+                            rateLimited = true
+                        )
+                        return@launch
                     }
                 }
 
@@ -694,12 +973,16 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                 } else 0
                 finishScan(
                     sourceUrl = pageUrl,
-                    pageTitle = pageTitle.ifBlank { UrlUtils.extractDomain(pageUrl) },
+                    pageTitle = resolvedTitle,
                     images = merged,
                     galleryLinkCount = linkedTargets.size,
                     usedJs = true,
                     usedDeep = usedDeep,
-                    remainingGalleryLinks = remainingCount
+                    remainingGalleryLinks = remainingCount,
+                    stoppedAtMaxPages = stoppedAtMaxPages,
+                    scannedGalleryPages = scannedIndexPages,
+                    maxGalleryPagesLimit = prefs.deepScanMaxPages,
+                    skippedGalleryLinks = skippedGalleryLinks
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -719,9 +1002,11 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         remainingGalleryLinks: Int = 0,
         stoppedAtMaxPages: Boolean = false,
         scannedGalleryPages: Int = 0,
-        maxGalleryPagesLimit: Int = 0
+        maxGalleryPagesLimit: Int = 0,
+        skippedGalleryLinks: Int = 0,
+        rateLimited: Boolean = false
     ) {
-        _scanState.value = ScanState.Success(
+        val successState = ScanState.Success(
             sourceUrl = sourceUrl,
             pageTitle = pageTitle,
             images = images,
@@ -731,8 +1016,12 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             remainingGalleryLinks = remainingGalleryLinks,
             stoppedAtMaxPages = stoppedAtMaxPages,
             scannedGalleryPages = scannedGalleryPages,
-            maxGalleryPagesLimit = maxGalleryPagesLimit
+            maxGalleryPagesLimit = maxGalleryPagesLimit,
+            skippedGalleryLinks = skippedGalleryLinks,
+            rateLimited = rateLimited
         )
+        _scanState.value = successState
+        putCachedGallery(successState)
         _filterState.value = _filterState.value.copy(
             formatFilter = null,
             searchQuery = "",
@@ -773,27 +1062,54 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             try {
+                val streamLock = Any()
+                val streamBuffer = prevImages.toMutableList()
+                val streamKeys = streamBuffer.mapTo(mutableSetOf()) { it.url.substringBefore('#') }
+                val baseCount = prevImages.size
                 _scanState.value = ScanState.Scanning(
                     phase = ScanPhase.DEEP_SCANNING,
                     currentPage = 0,
                     totalPages = remaining.size,
-                    foundSoFar = prevImages.size,
-                    activeUrl = prevSource
+                    foundSoFar = baseCount,
+                    activeUrl = prevSource,
+                    streamedImages = prevImages
                 )
-                val deepImages = extractor.deepScanGalleryLinks(
+                val deepBatch = extractor.deepScanGalleryLinksWithStats(
                     galleryLinks = remaining,
                     sourceUrl = prevSource,
                     prefs = prefs,
                     onProgress = { scanned, total, foundDeep ->
-                        _scanState.value = ScanState.Scanning(
-                            phase = ScanPhase.DEEP_SCANNING,
-                            currentPage = scanned,
-                            totalPages = total,
-                            foundSoFar = prevImages.size + foundDeep,
-                            activeUrl = prevSource
-                        )
+                        _scanState.update { cur ->
+                            if (cur is ScanState.Scanning && cur.activeUrl == prevSource) {
+                                cur.copy(
+                                    phase = ScanPhase.DEEP_SCANNING,
+                                    currentPage = scanned,
+                                    totalPages = total,
+                                    foundSoFar = maxOf(cur.foundSoFar, baseCount + foundDeep)
+                                )
+                            } else cur
+                        }
+                    },
+                    onImageFound = { newImg ->
+                        val snapshot = synchronized(streamLock) {
+                            if (streamKeys.add(newImg.url.substringBefore('#'))) {
+                                streamBuffer.add(newImg)
+                                streamBuffer.toList()
+                            } else null
+                        }
+                        if (snapshot != null) {
+                            _scanState.update { cur ->
+                                if (cur is ScanState.Scanning && cur.activeUrl == prevSource) {
+                                    cur.copy(
+                                        foundSoFar = snapshot.size,
+                                        streamedImages = snapshot
+                                    )
+                                } else cur
+                            }
+                        }
                     }
                 )
+                val deepImages = deepBatch.images
                 scannedGalleryKeys.addAll(remaining.map { it.first.substringBefore('#') })
                 val merged = if (deepImages.isNotEmpty()) {
                     extractor.combineDeepScanResults(
@@ -810,7 +1126,9 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     galleryLinkCount = totalGalleryLinks,
                     usedJs = prevUsedJs,
                     usedDeep = true,
-                    remainingGalleryLinks = 0
+                    remainingGalleryLinks = 0,
+                    skippedGalleryLinks = current.skippedGalleryLinks + deepBatch.skippedOrBlockedCount,
+                    rateLimited = current.rateLimited || deepBatch.rateLimited
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -823,6 +1141,13 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
     fun cancelScan() {
         scanJob?.cancel()
         if (_scanState.value is ScanState.Scanning) {
+            _scanState.value = ScanState.Idle
+        }
+    }
+
+    fun dismissRateLimitError() {
+        val current = _scanState.value
+        if (current is ScanState.Error && current.message == ScanErrorCodes.RATE_LIMITED) {
             _scanState.value = ScanState.Idle
         }
     }
@@ -925,7 +1250,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         val eff = effectivePreferences()
         syncHttpClient()
         val effectiveConfig = config.copy(
-            concurrentDownloads = _activeOverrides.value.concurrentWorkers?.coerceIn(1, 6) ?: config.concurrentDownloads,
+            concurrentDownloads = config.concurrentDownloads.coerceIn(1, 6),
             downloadDelayMs = _activeOverrides.value.requestDelayMs?.coerceIn(0, 2000) ?: config.downloadDelayMs
         )
         DownloadCoordinator.enqueueBatch(context, targets, effectiveConfig)
@@ -1008,8 +1333,15 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
     fun updateActiveOverrides(overrides: GalleryOverrides, bumpReload: Boolean = false) {
         val prev = _activeOverrides.value
         _activeOverrides.value = overrides
-        syncHttpClient()
-        if (bumpReload || prev.http1SafeMode != overrides.http1SafeMode || prev.sendReferer != overrides.sendReferer) {
+        val activeUrl = (_scanState.value as? ScanState.Success)?.sourceUrl
+            ?: (_scanState.value as? ScanState.Scanning)?.activeUrl
+            ?: _urlInput.value
+        syncHttpClient(activeUrl)
+        if (bumpReload ||
+            prev.http1SafeMode != overrides.http1SafeMode ||
+            prev.sendReferer != overrides.sendReferer ||
+            prev.useProxy != overrides.useProxy
+        ) {
             _imageReloadEpoch.value = _imageReloadEpoch.value + 1
         }
     }
@@ -1018,7 +1350,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         val prev = _activeOverrides.value
         _activeOverrides.value = GalleryOverrides()
         syncHttpClient()
-        if (prev.http1SafeMode != null || prev.sendReferer != null) {
+        if (prev.http1SafeMode != null || prev.sendReferer != null || prev.useProxy != null) {
             _imageReloadEpoch.value = _imageReloadEpoch.value + 1
         }
     }
@@ -1031,7 +1363,6 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             ov.maxGalleryPages?.let { prefsRepo.setDeepScanMaxPages(it) }
             ov.concurrentWorkers?.let {
                 prefsRepo.setDeepScanWorkers(it)
-                prefsRepo.setConcurrentDownloads(it.coerceIn(1, 6))
             }
             ov.requestDelayMs?.let {
                 prefsRepo.setDeepScanDelayMs(it)
@@ -1044,6 +1375,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
     fun saveActiveOverridesForCurrentDomain(overrides: GalleryOverrides = _activeOverrides.value) {
         val sourceUrl = (_scanState.value as? ScanState.Success)?.sourceUrl
             ?: (_scanState.value as? ScanState.Scanning)?.activeUrl
+            ?: (_scanState.value as? ScanState.Error)?.targetUrl
             ?: _urlInput.value
         val domainKey = normalizeDomainKey(sourceUrl)
         if (domainKey.isBlank()) return
@@ -1051,6 +1383,39 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsRepo.saveDomainProfile(domainKey, overrides)
         }
+    }
+
+    fun applyCautiousProfileForCurrentDomain(): String? {
+        val sourceUrl = (_scanState.value as? ScanState.Success)?.sourceUrl
+            ?: (_scanState.value as? ScanState.Scanning)?.activeUrl
+            ?: (_scanState.value as? ScanState.Error)?.targetUrl
+            ?: _urlInput.value
+        val domainKey = normalizeDomainKey(sourceUrl)
+        val cautiousBase = BuiltInSiteProfiles.all
+            .firstOrNull { it.id == BuiltInSiteProfiles.ID_CAUTIOUS }
+            ?.overrides
+            ?: GalleryOverrides(
+                profileName = "Cautious",
+                concurrentWorkers = 2,
+                requestDelayMs = 550,
+                http1SafeMode = true,
+                sendReferer = true
+            )
+        // Preserve any explicit per-domain proxy choice instead of overwriting it silently
+        val preservedProxy = _activeOverrides.value.useProxy
+            ?: domainKey.takeIf { it.isNotBlank() }?.let { domainProfiles.value[it]?.useProxy }
+        val resolvedOverrides = cautiousBase.copy(useProxy = preservedProxy)
+
+        updateActiveOverrides(resolvedOverrides)
+        if (domainKey.isBlank()) {
+            _activeMatchedProfile.value = null
+            return null
+        }
+        _activeMatchedProfile.value = domainKey to (resolvedOverrides.profileName ?: "Cautious")
+        viewModelScope.launch {
+            prefsRepo.saveDomainProfile(domainKey, resolvedOverrides)
+        }
+        return domainKey
     }
 
     fun acceptPendingDomainProfile() {
@@ -1094,7 +1459,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         val current = _scanState.value as? ScanState.Success ?: return
         val nextPages = (effectivePreferences().deepScanMaxPages + 10).coerceAtMost(50)
         updateActiveOverrides(_activeOverrides.value.copy(maxGalleryPages = nextPages))
-        startUrlExtraction(current.sourceUrl, keepOverrides = true)
+        startUrlExtraction(current.sourceUrl, keepOverrides = true, forceRefresh = true)
     }
 
     fun runJsScanForCurrentGallery() {
@@ -1115,22 +1480,38 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     foundSoFar = prevImages.size,
                     activeUrl = prevSource
                 )
-                val jsCandidates = HeadlessWebViewExtractor.extractViaWebView(
+                val jsResult = HeadlessWebViewExtractor.extractViaWebViewWithStatus(
                     context = app,
                     url = prevSource,
                     jsWaitTimeMs = prefs.jsWaitTimeMs
                 )
-                val jsImages = extractor.fromJsCandidates(jsCandidates, prevSource, ImageSourceType.JS_WEBVIEW)
-                val merged = extractor.mergeUniqueImages(prevImages, jsImages)
-                finishScan(
-                    sourceUrl = prevSource,
-                    pageTitle = prevTitle,
-                    images = merged,
-                    galleryLinkCount = prevGalleryCount,
-                    usedJs = true,
-                    usedDeep = prevUsedDeep,
-                    remainingGalleryLinks = prevRemaining
-                )
+                HttpClientProvider.syncWebViewCookiesForUrl(prevSource)
+                when (jsResult) {
+                    is WebViewExtractResult.SecurityChallenge -> {
+                        if (prevImages.none { !it.isTrackingPixel }) {
+                            _scanState.value = ScanState.Error(ScanErrorCodes.SECURITY_VERIFICATION_REQUIRED, prevSource)
+                        } else {
+                            _scanState.value = current
+                        }
+                    }
+                    is WebViewExtractResult.Success -> {
+                        val jsImages = extractor.fromJsCandidates(jsResult.candidates, prevSource, ImageSourceType.JS_WEBVIEW)
+                        val merged = extractor.mergeUniqueImages(prevImages, jsImages)
+                        finishScan(
+                            sourceUrl = prevSource,
+                            pageTitle = prevTitle,
+                            images = merged,
+                            galleryLinkCount = prevGalleryCount,
+                            usedJs = jsResult.candidates.isNotEmpty() || current.usedJsFallback,
+                            usedDeep = prevUsedDeep,
+                            remainingGalleryLinks = prevRemaining,
+                            skippedGalleryLinks = current.skippedGalleryLinks
+                        )
+                    }
+                    WebViewExtractResult.Failed -> {
+                        _scanState.value = current
+                    }
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -1229,6 +1610,9 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
     fun setCookiesEnabled(enabled: Boolean) = viewModelScope.launch {
         prefsRepo.setCookiesEnabled(enabled)
         if (!enabled) HttpClientProvider.clearCookies()
+    }
+    fun setProxyConfig(config: ProxyConfig) = viewModelScope.launch {
+        prefsRepo.setProxyConfig(config)
     }
 
     // Download & Storage setters

@@ -42,14 +42,15 @@ class HistoryRepository(private val dao: GalleryHistoryDao) {
         projectName: String
     ) {
         val existing = dao.getByUrl(url)
+        val keepExistingStats = existing != null && existing.imageCount > imageCount && imageCount <= 1
         dao.upsert(
             GalleryHistoryEntity(
                 id = existing?.id ?: 0,
                 url = url,
-                title = title.ifBlank { domain },
+                title = if (keepExistingStats) existing.title.ifBlank { domain } else title.ifBlank { domain },
                 domain = domain,
-                thumbnailUrl = thumbnailUrl ?: existing?.thumbnailUrl,
-                imageCount = imageCount,
+                thumbnailUrl = if (keepExistingStats) existing.thumbnailUrl ?: thumbnailUrl else (thumbnailUrl ?: existing?.thumbnailUrl),
+                imageCount = if (keepExistingStats) existing.imageCount else imageCount,
                 projectName = projectName.ifBlank { existing?.projectName ?: domain },
                 timestamp = System.currentTimeMillis(),
                 isBookmarked = existing?.isBookmarked ?: false

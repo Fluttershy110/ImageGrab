@@ -163,7 +163,8 @@ fun SettingsScreen(
                 DiagnosticSettingKeys.DEEP_SCAN_WORKERS,
                 DiagnosticSettingKeys.DEEP_SCAN_DELAY,
                 DiagnosticSettingKeys.JS_FALLBACK -> SettingsPage.DEEP_SCAN
-                DiagnosticSettingKeys.NET_REFERER -> SettingsPage.NETWORK_PROFILES
+                DiagnosticSettingKeys.NET_REFERER,
+                DiagnosticSettingKeys.NET_PROXY -> SettingsPage.NETWORK_PROFILES
                 DiagnosticSettingKeys.DL_DELAY -> SettingsPage.DOWNLOAD_NAMING
                 else -> SettingsPage.HUB
             }
@@ -446,6 +447,13 @@ fun SettingsScreen(
                                     onSaveCustomProfile = { viewModel.saveCustomSiteProfile(it) },
                                     onDeleteCustomProfile = { viewModel.deleteCustomSiteProfile(it) }
                                 )
+
+                                HighlightSettingBox(active = activeHighlightKey == DiagnosticSettingKeys.NET_PROXY) {
+                                    ProxySettingsCard(
+                                        proxyConfig = preferences.proxyConfig,
+                                        onProxyConfigChange = { viewModel.setProxyConfig(it) }
+                                    )
+                                }
 
                                 StyledCard(modifier = Modifier.fillMaxWidth()) {
                                     Column(
@@ -1092,11 +1100,21 @@ private fun checkBatteryRestricted(context: Context): Boolean {
 }
 
 private fun openBatteryOptimizationSettings(context: Context) {
-    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-    } else {
-        Intent(Settings.ACTION_SETTINGS)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launchedDirect = runCatching { context.startActivity(directIntent) }.isSuccess
+        if (launchedDirect) return
+
+        val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(listIntent) }.isSuccess) return
     }
-    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }
+    val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(fallback) }
 }

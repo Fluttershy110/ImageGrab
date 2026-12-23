@@ -402,8 +402,9 @@ private fun ZoomableImage(
     var directTesting by remember(imageId) { mutableStateOf(false) }
 
     val strategyIndex = retryNonce % 3
-    val hasDistinctFallback = !fallbackThumbnailUrl.isNullOrBlank() && fallbackThumbnailUrl != imageUrl
-    val targetUrl = if (strategyIndex == 2 && hasDistinctFallback) fallbackThumbnailUrl!! else imageUrl
+    val safeFallbackUrl = fallbackThumbnailUrl?.takeIf { it.isNotBlank() && it != imageUrl }
+    val hasDistinctFallback = safeFallbackUrl != null
+    val targetUrl = if (strategyIndex == 2 && safeFallbackUrl != null) safeFallbackUrl else imageUrl
     val includeReferer = when (strategyIndex) {
         1 -> false
         2 -> hasDistinctFallback
@@ -523,9 +524,9 @@ private fun ZoomableImage(
                     color = Color.White,
                     style = MaterialTheme.typography.titleSmall
                 )
-                if (!errorDetail.isNullOrBlank()) {
+                errorDetail?.takeIf { it.isNotBlank() }?.let { detail ->
                     Text(
-                        text = stringResource(R.string.viewer_error_detail, errorDetail!!),
+                        text = stringResource(R.string.viewer_error_detail, detail),
                         color = Color.White.copy(alpha = 0.78f),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -591,9 +592,9 @@ private fun ZoomableImage(
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.viewer_direct_download_test))
                 }
-                if (!directTestStatus.isNullOrBlank()) {
+                directTestStatus?.takeIf { it.isNotBlank() }?.let { statusText ->
                     Text(
-                        text = directTestStatus!!,
+                        text = statusText,
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 2,

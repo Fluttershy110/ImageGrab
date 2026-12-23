@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -14,11 +15,58 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
+sealed interface WebViewExtractResult {
+    data class Success(val candidates: List<JsExtractedCandidate>) : WebViewExtractResult
+    data object SecurityChallenge : WebViewExtractResult
+    data object Failed : WebViewExtractResult
+}
+
 object HeadlessWebViewExtractor {
+    private val webViewMutex = Mutex()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val challengeMarkers = listOf(
+        "performing security verification",
+        "just a moment",
+        "cf-challenge",
+        "cf_chl_",
+        "challenge-platform",
+        "verify you are human",
+        "enable javascript and cookies",
+        "checking your browser",
+        "attention required",
+        "ddos-guard",
+        "access denied |",
+        "akamai"
+    )
+
+    fun isSecurityChallengeContent(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val lower = text.lowercase()
+        return challengeMarkers.any { lower.contains(it) }
+    }
+
+    private const val JS_DETECT_CHALLENGE_SCRIPT: String = """
+        (function() {
+            var title = (document.title || '');
+            var body = document.body ? (document.body.innerText || '').slice(0, 2200) : '';
+            var htmlHint = '';
+            try {
+                if (document.querySelector('#challenge-form, #cf-challenge-running, .cf-browser-verification, #challenge-stage, [name="cf_chl_opt"], script[src*="challenge-platform"]')) {
+                    htmlHint = ' cf-challenge ';
+                }
+            } catch(e) {}
+            return JSON.stringify(title + ' ' + htmlHint + ' ' + body);
+        })();
+    """
+
     const val JS_EXTRACT_IMAGES_SCRIPT: String = """
         (function() {
             var seen = {};
@@ -94,7 +142,6 @@ object HeadlessWebViewExtractor {
                     }
                 }
             }
-            // Drop unsplit base sprite strips if >=2 tiles exist for that URL
             var filtered = [];
             for (var k = 0; k < items.length; k++) {
                 var it = items[k];
@@ -107,9 +154,7 @@ object HeadlessWebViewExtractor {
 
     fun parseJsResult(rawJson: String?): List<JsExtractedCandidate> {
         if (rawJson.isNullOrBlank() || rawJson == "null") return emptyList()
-        val unquoted = if (rawJson.startsWith("\"") && rawJson.endsWith("\"")) {
-            runCatching { JSONArray("[$rawJson]").getString(0) }.getOrDefault(rawJson)
-        } else rawJson
+        val unquoted = unquoteJsString(rawJson)
 
         return runCatching {
             val arr = JSONArray(unquoted)
@@ -148,162 +193,207 @@ object HeadlessWebViewExtractor {
         }.getOrDefault(emptyList())
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private fun unquoteJsString(raw: String): String =
+        if (raw.startsWith("\"") && raw.endsWith("\"")) {
+            runCatching { JSONArray("[$raw]").getString(0) }.getOrDefault(raw)
+        } else raw
+
     suspend fun extractViaWebView(
         context: Context,
         url: String,
         jsWaitTimeMs: Int = HttpClientProvider.currentPrefs.jsWaitTimeMs,
         timeoutMs: Long = (jsWaitTimeMs.toLong() + 14_000L).coerceAtLeast(15_000L)
-    ): List<JsExtractedCandidate> = withTimeoutOrNull(timeoutMs) {
-        suspendCancellableCoroutine { cont ->
-            val mainHandler = Handler(Looper.getMainLooper())
-            mainHandler.post {
-                val webView = try {
-                    WebView(context.applicationContext)
-                } catch (_: Throwable) {
-                    if (cont.isActive) cont.resume(emptyList())
-                    return@post
-                }
+    ): List<JsExtractedCandidate> = when (val res = extractViaWebViewWithStatus(context, url, jsWaitTimeMs, timeoutMs)) {
+        is WebViewExtractResult.Success -> res.candidates
+        else -> emptyList()
+    }
 
-                var finished = false
-                var pageExtracted = false
-                var destroyed = false
-                val pendingRunnables = mutableListOf<Runnable>()
-
-                fun destroyNow() {
-                    if (destroyed) return
-                    destroyed = true
-                    runCatching {
-                        (webView.parent as? android.view.ViewGroup)?.removeView(webView)
-                        webView.stopLoading()
-                        webView.webChromeClient = null
-                        webView.webViewClient = WebViewClient()
-                        webView.removeAllViews()
-                        webView.destroy()
+    @SuppressLint("SetJavaScriptEnabled")
+    suspend fun extractViaWebViewWithStatus(
+        context: Context,
+        url: String,
+        jsWaitTimeMs: Int = HttpClientProvider.currentPrefs.jsWaitTimeMs,
+        timeoutMs: Long = (jsWaitTimeMs.toLong() + 14_000L).coerceAtLeast(15_000L)
+    ): WebViewExtractResult = webViewMutex.withLock {
+        val result = withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine<WebViewExtractResult> { cont ->
+                val runBlock = Runnable {
+                    val webView = try {
+                        WebView(context.applicationContext)
+                    } catch (_: Throwable) {
+                        if (cont.isActive) cont.resume(WebViewExtractResult.Failed)
+                        return@Runnable
                     }
-                }
 
-                fun cleanupAndDestroy(rendererGone: Boolean) {
-                    pendingRunnables.forEach { mainHandler.removeCallbacks(it) }
-                    pendingRunnables.clear()
-                    if (rendererGone) {
-                        destroyNow()
-                        return
-                    }
-                    runCatching {
-                        webView.stopLoading()
-                        webView.settings.javaScriptEnabled = false
-                        webView.webChromeClient = null
-                        webView.webViewClient = WebViewClient()
-                        webView.loadUrl("about:blank")
-                    }
-                    // Allow Chromium IPC to settle on about:blank before tearing down the offscreen WebView
-                    mainHandler.postDelayed({ destroyNow() }, 700L)
-                }
+                    val finished = AtomicBoolean(false)
+                    val destroyed = AtomicBoolean(false)
+                    val pageExtracted = AtomicBoolean(false)
+                    val pendingRunnables = mutableListOf<Runnable>()
 
-                fun finish(result: List<JsExtractedCandidate>, rendererGone: Boolean = false) {
-                    if (finished) return
-                    finished = true
-                    if (!rendererGone) {
+                    fun clearPendingCallbacks() {
+                        pendingRunnables.forEach { mainHandler.removeCallbacks(it) }
+                        pendingRunnables.clear()
+                    }
+
+                    fun destroySafelyOnMain() {
+                        if (!destroyed.compareAndSet(false, true)) return
+                        clearPendingCallbacks()
                         runCatching {
-                            if (HttpClientProvider.currentPrefs.cookiesEnabled) {
-                                val cookies = CookieManager.getInstance().getCookie(url)
-                                HttpClientProvider.mergeWebViewCookies(url, cookies)
+                            webView.onPause()
+                            webView.stopLoading()
+                            (webView.parent as? ViewGroup)?.removeView(webView)
+                            webView.webChromeClient = null
+                            webView.webViewClient = object : WebViewClient() {
+                                override fun onRenderProcessGone(
+                                    view: WebView,
+                                    detail: RenderProcessGoneDetail
+                                ): Boolean = true
+                            }
+                        }
+                        mainHandler.post {
+                            runCatching {
+                                webView.removeAllViews()
+                                webView.destroy()
                             }
                         }
                     }
-                    cleanupAndDestroy(rendererGone)
-                    if (cont.isActive) cont.resume(result)
-                }
 
-                cont.invokeOnCancellation {
-                    mainHandler.post { finish(emptyList()) }
-                }
-
-                val waitClamped = jsWaitTimeMs.coerceIn(500, 8000).toLong()
-
-                runCatching {
-                    // Use software layer and a non-zero layout box for offscreen WebView so SwiftShader/EGL doesn't kill the renderer
-                    webView.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
-                    webView.layout(0, 0, 1080, 1920)
-                }
-
-                webView.settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    // Block decoding full images inside the offscreen headless scraper to prevent renderer OOM crashes
-                    loadsImagesAutomatically = false
-                    blockNetworkImage = true
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    setSupportMultipleWindows(false)
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
-                    cacheMode = WebSettings.LOAD_DEFAULT
-                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    userAgentString = HttpClientProvider.BROWSER_USER_AGENT
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    // Keep renderer priority important (never waive when offscreen, otherwise LMKD kills it with code -1)
-                    runCatching { webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false) }
-                }
-
-                webView.webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView, loadedUrl: String) {
-                        if (finished || pageExtracted || loadedUrl == "about:blank") return
-                        pageExtracted = true
-
-                        runCatching {
-                            view.evaluateJavascript("window.scrollTo(0, document.body.scrollHeight * 0.5);", null)
-                        }
-
-                        val scrollTask = Runnable {
-                            if (!finished) {
-                                runCatching {
-                                    view.evaluateJavascript("window.scrollTo(0, document.body.scrollHeight);", null)
+                    fun finish(outcome: WebViewExtractResult, rendererGone: Boolean = false) {
+                        if (!finished.compareAndSet(false, true)) return
+                        clearPendingCallbacks()
+                        if (!rendererGone && !destroyed.get()) {
+                            runCatching {
+                                if (HttpClientProvider.currentPrefs.cookiesEnabled) {
+                                    val cookies = CookieManager.getInstance().getCookie(url)
+                                    HttpClientProvider.mergeWebViewCookies(url, cookies)
+                                    HttpClientProvider.syncWebViewCookiesForUrl(url)
+                                    CookieManager.getInstance().flush()
                                 }
                             }
                         }
-                        val extractTask = Runnable {
-                            if (!finished) {
-                                runCatching {
-                                    view.evaluateJavascript(JS_EXTRACT_IMAGES_SCRIPT) { value ->
-                                        finish(parseJsResult(value))
+                        destroySafelyOnMain()
+                        if (cont.isActive) cont.resume(outcome)
+                    }
+
+                    cont.invokeOnCancellation {
+                        if (Looper.myLooper() == Looper.getMainLooper()) {
+                            finish(WebViewExtractResult.Failed)
+                        } else {
+                            mainHandler.post { finish(WebViewExtractResult.Failed) }
+                        }
+                    }
+
+                    val waitClamped = jsWaitTimeMs.coerceIn(500, 8000).toLong()
+
+                    runCatching {
+                        webView.settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            loadsImagesAutomatically = false
+                            blockNetworkImage = true
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            setSupportMultipleWindows(false)
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
+                            cacheMode = WebSettings.LOAD_DEFAULT
+                            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            userAgentString = HttpClientProvider.BROWSER_USER_AGENT
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            runCatching { webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false) }
+                        }
+                    }.onFailure {
+                        finish(WebViewExtractResult.Failed)
+                        return@Runnable
+                    }
+
+                    webView.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, loadedUrl: String) {
+                            if (finished.get() || destroyed.get() || loadedUrl == "about:blank") return
+                            if (!pageExtracted.compareAndSet(false, true)) return
+
+                            // Detect Cloudflare/Akamai/bot verification challenges immediately before scrolling
+                            runCatching {
+                                view.evaluateJavascript(JS_DETECT_CHALLENGE_SCRIPT) { probeValue ->
+                                    if (finished.get() || destroyed.get()) return@evaluateJavascript
+                                    val decoded = probeValue?.let { unquoteJsString(it) }.orEmpty()
+                                    if (isSecurityChallengeContent(decoded)) {
+                                        HttpClientProvider.recordDiagnosticLog("Security verification challenge detected (WebView aborted)")
+                                        finish(WebViewExtractResult.SecurityChallenge)
+                                        return@evaluateJavascript
                                     }
-                                }.onFailure { finish(emptyList()) }
+
+                                    val maxSteps = 4
+                                    val stepDelayMs = (waitClamped / maxSteps).coerceIn(300L, 900L)
+                                    for (step in 1..maxSteps) {
+                                        val ratio = (step.toFloat() / maxSteps.toFloat()).coerceAtMost(1f)
+                                        val scrollTask = Runnable {
+                                            if (!finished.get() && !destroyed.get()) {
+                                                runCatching {
+                                                    view.evaluateJavascript(
+                                                        "window.scrollTo(0, Math.round((document.body ? document.body.scrollHeight : 0) * $ratio));",
+                                                        null
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        pendingRunnables.add(scrollTask)
+                                        mainHandler.postDelayed(scrollTask, stepDelayMs * step)
+                                    }
+
+                                    val extractTask = Runnable {
+                                        if (!finished.get() && !destroyed.get()) {
+                                            runCatching {
+                                                view.evaluateJavascript(JS_EXTRACT_IMAGES_SCRIPT) { value ->
+                                                    if (!finished.get() && !destroyed.get()) {
+                                                        finish(WebViewExtractResult.Success(parseJsResult(value)))
+                                                    }
+                                                }
+                                            }.onFailure { finish(WebViewExtractResult.Failed) }
+                                        }
+                                    }
+                                    pendingRunnables.add(extractTask)
+                                    mainHandler.postDelayed(extractTask, (stepDelayMs * maxSteps) + 500L)
+                                }
+                            }.onFailure { finish(WebViewExtractResult.Failed) }
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView,
+                            request: WebResourceRequest,
+                            error: WebResourceError
+                        ) {
+                            if (request.isForMainFrame) {
+                                finish(WebViewExtractResult.Failed)
                             }
                         }
-                        pendingRunnables.add(scrollTask)
-                        pendingRunnables.add(extractTask)
-                        mainHandler.postDelayed(scrollTask, (waitClamped / 3L).coerceAtLeast(250L))
-                        mainHandler.postDelayed(extractTask, waitClamped)
-                    }
 
-                    override fun onReceivedError(
-                        view: WebView,
-                        request: WebResourceRequest,
-                        error: WebResourceError
-                    ) {
-                        if (request.isForMainFrame) {
-                            finish(emptyList())
+                        override fun onRenderProcessGone(
+                            view: WebView,
+                            detail: RenderProcessGoneDetail
+                        ): Boolean {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                HttpClientProvider.recordDiagnosticLog(
+                                    "WebView renderer exited (crashed=${detail.didCrash()})"
+                                )
+                                finish(WebViewExtractResult.Failed, rendererGone = true)
+                                return true
+                            }
+                            return super.onRenderProcessGone(view, detail)
                         }
                     }
 
-                    override fun onRenderProcessGone(
-                        view: WebView,
-                        detail: RenderProcessGoneDetail
-                    ): Boolean {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            // Returning true prevents the host app process from being killed by WebView
-                            finish(emptyList(), rendererGone = true)
-                            return true
-                        }
-                        return super.onRenderProcessGone(view, detail)
-                    }
+                    runCatching { webView.loadUrl(url) }.onFailure { finish(WebViewExtractResult.Failed) }
                 }
 
-                runCatching { webView.loadUrl(url) }.onFailure { finish(emptyList()) }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    runBlock.run()
+                } else {
+                    mainHandler.post(runBlock)
+                }
             }
         }
-    }.orEmpty()
+        result ?: WebViewExtractResult.Failed
+    }
 }

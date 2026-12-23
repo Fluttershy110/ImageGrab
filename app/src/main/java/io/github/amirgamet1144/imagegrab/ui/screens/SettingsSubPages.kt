@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import io.github.amirgamet1144.imagegrab.BuildConfig
+import io.github.amirgamet1144.imagegrab.ImageGrabApp
 import io.github.amirgamet1144.imagegrab.R
 import io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider
 import io.github.amirgamet1144.imagegrab.data.update.GitHubReleaseInfo
@@ -656,6 +657,7 @@ fun TroubleshootingSubPage() {
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
     var logSnapshot by remember { mutableStateOf(HttpClientProvider.getDiagnosticLogText()) }
+    var crashLog by remember { mutableStateOf(ImageGrabApp.readLastCrashLog(context)) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StyledCard(modifier = Modifier.fillMaxWidth()) {
@@ -797,6 +799,74 @@ fun TroubleshootingSubPage() {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.troubleshoot_share_log), maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        StyledCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("last_crash_log_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.troubleshoot_crash_log_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = crashLog.ifBlank { stringResource(R.string.troubleshoot_crash_log_empty) },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 10,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            crashLog = ImageGrabApp.readLastCrashLog(context)
+                            clipboard.setText(AnnotatedString(crashLog))
+                            Toast.makeText(context, context.getString(R.string.toast_log_copied), Toast.LENGTH_SHORT).show()
+                        },
+                        enabled = crashLog.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("copy_crash_log_btn")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.btn_copy_log), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            ImageGrabApp.clearLastCrashLog(context)
+                            crashLog = ""
+                            Toast.makeText(context, context.getString(R.string.troubleshoot_crash_log_cleared_toast), Toast.LENGTH_SHORT).show()
+                        },
+                        enabled = crashLog.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("clear_crash_log_btn")
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.troubleshoot_crash_log_clear), maxLines = 1)
                     }
                 }
             }

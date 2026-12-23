@@ -248,3 +248,156 @@ fun DiagnosticBannerCard(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RateLimitDiagnosticBanner(
+    retryAfterSec: Int? = null,
+    foundCount: Int? = null,
+    skippedCount: Int? = null,
+    onRetryLater: () -> Unit,
+    onUseCautiousProfile: () -> Unit,
+    onOpenNetworkSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalStyleTokens.current
+    val containerColor = MaterialTheme.colorScheme.errorContainer
+    val contentColor = MaterialTheme.colorScheme.onErrorContainer
+    val accentColor = MaterialTheme.colorScheme.error
+    val border = if (tokens.showHairlineBorder) {
+        BorderStroke(tokens.borderWidth, contentColor.copy(alpha = 0.25f))
+    } else null
+
+    val explanationText = when {
+        foundCount != null && skippedCount != null && skippedCount > 0 ->
+            stringResource(R.string.gallery_rate_limited_banner, foundCount, skippedCount)
+        retryAfterSec != null ->
+            stringResource(R.string.rate_limit_error_desc_retry_after, retryAfterSec)
+        else ->
+            stringResource(R.string.rate_limit_error_desc)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(tokens.cardCorner),
+        color = containerColor,
+        border = border,
+        tonalElevation = tokens.cardElevation,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("rate_limit_diagnostic_banner")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.rate_limit_error_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = contentColor
+                    )
+                    Text(
+                        text = explanationText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = contentColor
+                    )
+                    Text(
+                        text = stringResource(R.string.rate_limit_guidance),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = contentColor.copy(alpha = 0.9f)
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = onUseCautiousProfile,
+                    shape = RoundedCornerShape(tokens.buttonCorner),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentColor,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("rate_limit_use_cautious_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.rate_limit_action_cautious),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenNetworkSettings,
+                    shape = RoundedCornerShape(tokens.buttonCorner),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    border = BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("rate_limit_network_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.rate_limit_action_network_settings),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                OutlinedButton(
+                    onClick = onRetryLater,
+                    shape = RoundedCornerShape(tokens.buttonCorner),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    border = BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("rate_limit_retry_later_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.rate_limit_action_retry_later),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    }
+}
+

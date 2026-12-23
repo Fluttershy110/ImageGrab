@@ -157,6 +157,32 @@ enum class UserAgentPreset {
     CUSTOM
 }
 
+enum class ProxyType {
+    HTTP,
+    SOCKS5
+}
+
+enum class ProxyMode {
+    GLOBAL,
+    PER_DOMAIN
+}
+
+data class ProxyConfig(
+    val enabled: Boolean = false,
+    val mode: ProxyMode = ProxyMode.GLOBAL,
+    val type: ProxyType = ProxyType.SOCKS5,
+    val host: String = "",
+    val port: Int = 10808,
+    val username: String = "",
+    val password: String = ""
+) {
+    val isUsable: Boolean
+        get() = enabled && host.trim().isNotBlank() && port in 1..65535
+
+    val cacheKey: String
+        get() = if (!isUsable) "direct" else "${type.name}|${host.trim().lowercase()}|$port|${username.trim()}|${password.hashCode()}"
+}
+
 data class SpriteCropRect(
     val x: Float,
     val y: Float,
@@ -218,7 +244,8 @@ sealed interface ScanState {
         val foundSoFar: Int = 0,
         val activeUrl: String = "",
         val indexPageCurrent: Int = 0,
-        val indexPageTotal: Int = 0
+        val indexPageTotal: Int = 0,
+        val streamedImages: List<ExtractedImage> = emptyList()
     ) : ScanState
 
     data class Success(
@@ -231,10 +258,21 @@ sealed interface ScanState {
         val remainingGalleryLinks: Int = 0,
         val stoppedAtMaxPages: Boolean = false,
         val scannedGalleryPages: Int = 0,
-        val maxGalleryPagesLimit: Int = 0
+        val maxGalleryPagesLimit: Int = 0,
+        val skippedGalleryLinks: Int = 0,
+        val rateLimited: Boolean = false
     ) : ScanState
 
-    data class Error(val message: String, val targetUrl: String) : ScanState
+    data class Error(
+        val message: String,
+        val targetUrl: String,
+        val retryAfterSec: Int? = null
+    ) : ScanState
+}
+
+object ScanErrorCodes {
+    const val SECURITY_VERIFICATION_REQUIRED = "SECURITY_VERIFICATION_REQUIRED"
+    const val RATE_LIMITED = "RATE_LIMITED"
 }
 
 enum class ScanPhase {
@@ -283,12 +321,13 @@ data class AppPreferences(
     val sendRefererHeader: Boolean = true,
     val maxRetries: Int = 2,
     val cookiesEnabled: Boolean = true,
+    val proxyConfig: ProxyConfig = ProxyConfig(),
 
     // Download & Storage Defaults
     val baseFolderDisplay: String = "Pictures/ImageGrab",
     val customBaseFolderUri: String? = null,
     val projectSubfolderPattern: ProjectNameMode = ProjectNameMode.PAGE_TITLE,
-    val concurrentDownloads: Int = 2,
+    val concurrentDownloads: Int = 3,
     val downloadDelayMs: Int = 250,
     val defaultQualityPreset: QualityPreset = QualityPreset.ORIGINAL,
     val defaultMaxWidth: MaxWidthOption = MaxWidthOption.ORIGINAL,
@@ -327,7 +366,7 @@ data class DownloadConfig(
     val skipDuplicates: Boolean = true,
     val exportAsZip: Boolean = false,
     val selectedOnly: Boolean = false,
-    val concurrentDownloads: Int = 2,
+    val concurrentDownloads: Int = 3,
     val downloadDelayMs: Int = 250,
     val useForegroundService: Boolean = true,
     val retryMode: Boolean = false,
@@ -364,6 +403,7 @@ object DiagnosticSettingKeys {
     const val DEEP_SCAN_DELAY = "deep_scan_delay"
     const val JS_FALLBACK = "js_fallback"
     const val NET_REFERER = "net_referer"
+    const val NET_PROXY = "net_proxy"
     const val DL_DELAY = "dl_delay"
 }
 
@@ -392,7 +432,8 @@ data class GalleryOverrides(
     val concurrentWorkers: Int? = null,
     val requestDelayMs: Int? = null,
     val http1SafeMode: Boolean? = null,
-    val sendReferer: Boolean? = null
+    val sendReferer: Boolean? = null,
+    val useProxy: Boolean? = null
 ) {
     val hasAnyOverride: Boolean
         get() = scanUnlimited != null ||
@@ -401,7 +442,8 @@ data class GalleryOverrides(
             concurrentWorkers != null ||
             requestDelayMs != null ||
             http1SafeMode != null ||
-            sendReferer != null
+            sendReferer != null ||
+            useProxy != null
 
     fun applyTo(base: AppPreferences): AppPreferences = base.copy(
         deepScanUnlimited = scanUnlimited ?: base.deepScanUnlimited,
@@ -410,7 +452,7 @@ data class GalleryOverrides(
         deepScanWorkers = (concurrentWorkers ?: base.concurrentWorkersSafe()).coerceIn(1, 10),
         deepScanDelayMs = (requestDelayMs ?: base.deepScanDelayMs).coerceIn(0, 2000),
         downloadDelayMs = (requestDelayMs ?: base.downloadDelayMs).coerceIn(0, 2000),
-        concurrentDownloads = (concurrentWorkers ?: base.concurrentDownloads).coerceIn(1, 6),
+        concurrentDownloads = base.concurrentDownloads.coerceIn(1, 6),
         sendRefererHeader = sendReferer ?: base.sendRefererHeader
     )
 
@@ -425,6 +467,7 @@ data class GalleryOverrides(
         requestDelayMs?.let { put("requestDelayMs", it) }
         http1SafeMode?.let { put("http1SafeMode", it) }
         sendReferer?.let { put("sendReferer", it) }
+        useProxy?.let { put("useProxy", it) }
     }
 
     companion object {
@@ -436,7 +479,8 @@ data class GalleryOverrides(
             concurrentWorkers = if (obj.has("concurrentWorkers")) obj.optInt("concurrentWorkers").coerceIn(1, 10) else null,
             requestDelayMs = if (obj.has("requestDelayMs")) obj.optInt("requestDelayMs").coerceIn(0, 2000) else null,
             http1SafeMode = if (obj.has("http1SafeMode")) obj.optBoolean("http1SafeMode") else null,
-            sendReferer = if (obj.has("sendReferer")) obj.optBoolean("sendReferer") else null
+            sendReferer = if (obj.has("sendReferer")) obj.optBoolean("sendReferer") else null,
+            useProxy = if (obj.has("useProxy")) obj.optBoolean("useProxy") else null
         )
     }
 }

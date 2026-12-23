@@ -9,6 +9,9 @@ import io.github.amirgamet1144.imagegrab.domain.model.FileNamingTemplate
 import io.github.amirgamet1144.imagegrab.domain.model.MaxWidthOption
 import io.github.amirgamet1144.imagegrab.domain.model.OutputFormat
 import io.github.amirgamet1144.imagegrab.domain.model.ProjectNameMode
+import io.github.amirgamet1144.imagegrab.domain.model.ProxyConfig
+import io.github.amirgamet1144.imagegrab.domain.model.ProxyMode
+import io.github.amirgamet1144.imagegrab.domain.model.ProxyType
 import io.github.amirgamet1144.imagegrab.domain.model.QualityPreset
 import io.github.amirgamet1144.imagegrab.domain.model.ThemeMode
 import io.github.amirgamet1144.imagegrab.domain.model.UserAgentPreset
@@ -61,6 +64,14 @@ object SettingsJsonCodec {
                 put("sendRefererHeader", prefs.sendRefererHeader)
                 put("maxRetries", prefs.maxRetries)
                 put("cookiesEnabled", prefs.cookiesEnabled)
+                // Intentionally exclude proxy username/password from exported JSON backups
+                put("proxy", JSONObject().apply {
+                    put("enabled", prefs.proxyConfig.enabled)
+                    put("mode", prefs.proxyConfig.mode.name)
+                    put("type", prefs.proxyConfig.type.name)
+                    put("host", prefs.proxyConfig.host)
+                    put("port", prefs.proxyConfig.port)
+                })
             })
 
             put("download", JSONObject().apply {
@@ -124,6 +135,17 @@ object SettingsJsonCodec {
                 sendRefererHeader = net?.optBoolean("sendRefererHeader", current.sendRefererHeader) ?: current.sendRefererHeader,
                 maxRetries = (net?.optInt("maxRetries", current.maxRetries) ?: current.maxRetries).coerceIn(0, 5),
                 cookiesEnabled = net?.optBoolean("cookiesEnabled", current.cookiesEnabled) ?: current.cookiesEnabled,
+                proxyConfig = net?.optJSONObject("proxy")?.let { p ->
+                    ProxyConfig(
+                        enabled = p.optBoolean("enabled", current.proxyConfig.enabled),
+                        mode = p.optEnum("mode", current.proxyConfig.mode),
+                        type = p.optEnum("type", current.proxyConfig.type),
+                        host = p.optString("host", current.proxyConfig.host),
+                        port = p.optInt("port", current.proxyConfig.port).coerceIn(1, 65535),
+                        username = current.proxyConfig.username,
+                        password = current.proxyConfig.password
+                    )
+                } ?: current.proxyConfig,
 
                 baseFolderDisplay = dl?.optString("baseFolderDisplay", current.baseFolderDisplay) ?: current.baseFolderDisplay,
                 projectSubfolderPattern = dl?.optEnum("projectSubfolderPattern", current.projectSubfolderPattern) ?: current.projectSubfolderPattern,

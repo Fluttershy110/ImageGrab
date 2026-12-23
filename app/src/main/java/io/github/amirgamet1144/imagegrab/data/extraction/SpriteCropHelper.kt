@@ -77,7 +77,7 @@ object SpriteCropHelper {
         val builder = ImageRequest.Builder(context)
             .data(imageUrl)
             .crossfade(true)
-            .addHeader("User-Agent", prefs.resolvedUserAgent())
+            .addHeader("User-Agent", io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.resolveUserAgentForUrl(imageUrl))
             .addHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
             .addHeader("Accept-Language", "en-US,en;q=0.9")
             .memoryCachePolicy(if (bypassCache) coil.request.CachePolicy.DISABLED else coil.request.CachePolicy.ENABLED)

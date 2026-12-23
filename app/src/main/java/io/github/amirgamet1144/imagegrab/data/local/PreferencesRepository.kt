@@ -18,6 +18,9 @@ import io.github.amirgamet1144.imagegrab.domain.model.GalleryOverrides
 import io.github.amirgamet1144.imagegrab.domain.model.MaxWidthOption
 import io.github.amirgamet1144.imagegrab.domain.model.OutputFormat
 import io.github.amirgamet1144.imagegrab.domain.model.ProjectNameMode
+import io.github.amirgamet1144.imagegrab.domain.model.ProxyConfig
+import io.github.amirgamet1144.imagegrab.domain.model.ProxyMode
+import io.github.amirgamet1144.imagegrab.domain.model.ProxyType
 import io.github.amirgamet1144.imagegrab.domain.model.QualityPreset
 import io.github.amirgamet1144.imagegrab.domain.model.SiteProfilePreset
 import io.github.amirgamet1144.imagegrab.domain.model.ThemeMode
@@ -71,6 +74,13 @@ class PreferencesRepository(private val context: Context) {
         val SEND_REFERER_HEADER = booleanPreferencesKey("send_referer_header")
         val MAX_RETRIES = intPreferencesKey("max_retries")
         val COOKIES_ENABLED = booleanPreferencesKey("cookies_enabled")
+        val PROXY_ENABLED = booleanPreferencesKey("proxy_enabled")
+        val PROXY_MODE = stringPreferencesKey("proxy_mode")
+        val PROXY_TYPE = stringPreferencesKey("proxy_type")
+        val PROXY_HOST = stringPreferencesKey("proxy_host")
+        val PROXY_PORT = intPreferencesKey("proxy_port")
+        val PROXY_USERNAME = stringPreferencesKey("proxy_username")
+        val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
 
         // Download & Storage Defaults
         val BASE_FOLDER_DISPLAY = stringPreferencesKey("base_folder_display")
@@ -130,6 +140,15 @@ class PreferencesRepository(private val context: Context) {
             sendRefererHeader = prefs[Keys.SEND_REFERER_HEADER] ?: defaults.sendRefererHeader,
             maxRetries = prefs[Keys.MAX_RETRIES] ?: defaults.maxRetries,
             cookiesEnabled = prefs[Keys.COOKIES_ENABLED] ?: defaults.cookiesEnabled,
+            proxyConfig = ProxyConfig(
+                enabled = prefs[Keys.PROXY_ENABLED] ?: defaults.proxyConfig.enabled,
+                mode = prefs[Keys.PROXY_MODE]?.let { enumOrNull<ProxyMode>(it) } ?: defaults.proxyConfig.mode,
+                type = prefs[Keys.PROXY_TYPE]?.let { enumOrNull<ProxyType>(it) } ?: defaults.proxyConfig.type,
+                host = prefs[Keys.PROXY_HOST] ?: defaults.proxyConfig.host,
+                port = (prefs[Keys.PROXY_PORT] ?: defaults.proxyConfig.port).coerceIn(1, 65535),
+                username = prefs[Keys.PROXY_USERNAME] ?: defaults.proxyConfig.username,
+                password = prefs[Keys.PROXY_PASSWORD] ?: defaults.proxyConfig.password
+            ),
 
             baseFolderDisplay = prefs[Keys.BASE_FOLDER_DISPLAY] ?: defaults.baseFolderDisplay,
             customBaseFolderUri = prefs[Keys.CUSTOM_BASE_FOLDER_URI]?.takeIf { it.isNotBlank() },
@@ -291,6 +310,18 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.COOKIES_ENABLED] = enabled }
     }
 
+    suspend fun setProxyConfig(config: ProxyConfig) {
+        context.dataStore.edit {
+            it[Keys.PROXY_ENABLED] = config.enabled
+            it[Keys.PROXY_MODE] = config.mode.name
+            it[Keys.PROXY_TYPE] = config.type.name
+            it[Keys.PROXY_HOST] = config.host.trim()
+            it[Keys.PROXY_PORT] = config.port.coerceIn(1, 65535)
+            it[Keys.PROXY_USERNAME] = config.username.trim()
+            it[Keys.PROXY_PASSWORD] = config.password
+        }
+    }
+
     // Download & Storage setters
     suspend fun setBaseFolder(display: String, uri: String?) {
         context.dataStore.edit {
@@ -390,6 +421,13 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.SEND_REFERER_HEADER] = defaults.sendRefererHeader
             it[Keys.MAX_RETRIES] = defaults.maxRetries
             it[Keys.COOKIES_ENABLED] = defaults.cookiesEnabled
+            it[Keys.PROXY_ENABLED] = defaults.proxyConfig.enabled
+            it[Keys.PROXY_MODE] = defaults.proxyConfig.mode.name
+            it[Keys.PROXY_TYPE] = defaults.proxyConfig.type.name
+            it[Keys.PROXY_HOST] = defaults.proxyConfig.host
+            it[Keys.PROXY_PORT] = defaults.proxyConfig.port
+            it[Keys.PROXY_USERNAME] = ""
+            it[Keys.PROXY_PASSWORD] = ""
         }
     }
 
@@ -447,6 +485,13 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.SEND_REFERER_HEADER] = prefs.sendRefererHeader
             it[Keys.MAX_RETRIES] = prefs.maxRetries.coerceIn(0, 5)
             it[Keys.COOKIES_ENABLED] = prefs.cookiesEnabled
+            it[Keys.PROXY_ENABLED] = prefs.proxyConfig.enabled
+            it[Keys.PROXY_MODE] = prefs.proxyConfig.mode.name
+            it[Keys.PROXY_TYPE] = prefs.proxyConfig.type.name
+            it[Keys.PROXY_HOST] = prefs.proxyConfig.host.trim()
+            it[Keys.PROXY_PORT] = prefs.proxyConfig.port.coerceIn(1, 65535)
+            it[Keys.PROXY_USERNAME] = prefs.proxyConfig.username.trim()
+            it[Keys.PROXY_PASSWORD] = prefs.proxyConfig.password
 
             it[Keys.BASE_FOLDER_DISPLAY] = prefs.baseFolderDisplay
             it[Keys.CUSTOM_BASE_FOLDER_URI] = prefs.customBaseFolderUri.orEmpty()

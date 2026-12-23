@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,6 +82,7 @@ fun GalleryOverridesSheet(
     var requestDelayMs by remember { mutableIntStateOf(initialEffective.deepScanDelayMs) }
     var http1SafeMode by remember { mutableStateOf(currentOverrides.http1SafeMode ?: false) }
     var sendReferer by remember { mutableStateOf(initialEffective.sendRefererHeader) }
+    var useProxy by remember { mutableStateOf(currentOverrides.useProxy) }
 
     fun buildOverrides(): GalleryOverrides = GalleryOverrides(
         scanUnlimited = scanUnlimited.takeIf { it != globalPreferences.deepScanUnlimited },
@@ -89,7 +91,8 @@ fun GalleryOverridesSheet(
         concurrentWorkers = concurrentWorkers.takeIf { it != globalPreferences.deepScanWorkers },
         requestDelayMs = requestDelayMs.takeIf { it != globalPreferences.deepScanDelayMs },
         http1SafeMode = http1SafeMode.takeIf { it },
-        sendReferer = sendReferer.takeIf { it != globalPreferences.sendRefererHeader }
+        sendReferer = sendReferer.takeIf { it != globalPreferences.sendRefererHeader },
+        useProxy = useProxy
     )
 
     val draft = buildOverrides()
@@ -202,6 +205,44 @@ fun GalleryOverridesSheet(
                 checked = sendReferer,
                 onCheckedChange = { sendReferer = it }
             )
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.overrides_use_proxy_title),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = stringResource(R.string.overrides_use_proxy_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = useProxy == null,
+                        onClick = { useProxy = null },
+                        label = { Text(stringResource(R.string.overrides_proxy_default)) },
+                        modifier = Modifier.testTag("overrides_proxy_default_chip")
+                    )
+                    FilterChip(
+                        selected = useProxy == false,
+                        onClick = { useProxy = false },
+                        label = { Text(stringResource(R.string.overrides_proxy_direct)) },
+                        modifier = Modifier.testTag("overrides_proxy_direct_chip")
+                    )
+                    FilterChip(
+                        selected = useProxy == true,
+                        onClick = { useProxy = true },
+                        label = { Text(stringResource(R.string.overrides_proxy_use)) },
+                        modifier = Modifier.testTag("overrides_proxy_use_chip")
+                    )
+                }
+            }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 

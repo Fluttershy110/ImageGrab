@@ -27,11 +27,21 @@ data class PageParseResult(
     val paginationUrls: List<String> = emptyList()
 )
 
+data class HtmlFetchResult(
+    val html: String?,
+    val statusCode: Int? = null,
+    val isBlocked: Boolean = false,
+    val isRateLimited: Boolean = false,
+    val retryAfterSec: Int? = null,
+    val errorMessage: String? = null
+)
+
 data class MultiPageCrawlResult(
     val galleryLinks: List<Pair<String, String>>,
     val pagesScanned: Int,
     val totalDiscoveredPages: Int,
-    val stoppedAtMaxPages: Boolean = false
+    val stoppedAtMaxPages: Boolean = false,
+    val pageImages: List<ExtractedImage> = emptyList()
 )
 
 data class JsExtractedCandidate(
@@ -76,16 +86,34 @@ class ImageExtractor {
     private val cssSingleLenRegex = Regex("""(-?\d+(?:\.\d+)?)(?:px)?""", RegexOption.IGNORE_CASE)
     private val cssBlockRegex = Regex("""([^{}]+)\{([^{}]+)\}""")
 
-    suspend fun fetchHtml(
+    suspend fun fetchHtmlWithStatus(
         url: String,
         referer: String? = null,
         prefs: AppPreferences = HttpClientProvider.currentPrefs
-    ): String? = withContext(Dispatchers.IO) {
-        val request = HttpClientProvider.buildRequest(url = url, referer = referer)
-        HttpClientProvider.executeWithRetry(
+    ): HtmlFetchResult = withContext(Dispatchers.IO) {
+        val request = HttpClientProvider.buildRequest(
+            url = url,
+            referer = referer,
+            isDocumentRequest = true
+        )
+        var lastStatus: Int? = null
+        var retryAfterSec: Int? = null
+        var bodyRateLimited = false
+        val html = HttpClientProvider.executeWithRetry(
             request = request,
             timeoutSec = prefs.deepScanTimeoutSec,
-            maxRetries = prefs.maxRetries
+            maxRetries = prefs.maxRetries,
+            preemptiveHttp1Close = false,
+            retryOn429 = false,
+            onStatusCode = { code -> lastStatus = code },
+            onRetryAfterHeader = { hdr ->
+                retryAfterSec = HttpClientProvider.parseRetryAfterSeconds(hdr)
+            },
+            onErrorBodySample = { _, sample ->
+                if (HttpClientProvider.isRateLimitBody(sample)) {
+                    bodyRateLimited = true
+                }
+            }
         ) { response ->
             val contentType = response.header("Content-Type").orEmpty()
             if (contentType.startsWith("image/", ignoreCase = true)) {
@@ -94,7 +122,29 @@ class ImageExtractor {
                 response.body?.string()
             }
         }
+        val rateLimited = lastStatus == 429 || bodyRateLimited
+        val blocked = rateLimited || lastStatus == 403 || lastStatus == 503
+        if (rateLimited) {
+            val suffix = retryAfterSec?.let { " (Retry-After: ${it}s)" }.orEmpty()
+            HttpClientProvider.recordDiagnosticLog("Rate limited (HTTP ${lastStatus ?: 429} / Error 1015) on ${UrlUtils.extractDomain(url)}$suffix")
+        } else if (blocked) {
+            HttpClientProvider.recordDiagnosticLog("HTML HTTP $lastStatus on ${UrlUtils.extractDomain(url)}")
+        }
+        HtmlFetchResult(
+            html = html,
+            statusCode = lastStatus,
+            isBlocked = blocked,
+            isRateLimited = rateLimited,
+            retryAfterSec = retryAfterSec,
+            errorMessage = if (rateLimited) "HTTP 429" else if (html.isNullOrBlank() && lastStatus != null) "HTTP $lastStatus" else null
+        )
     }
+
+    suspend fun fetchHtml(
+        url: String,
+        referer: String? = null,
+        prefs: AppPreferences = HttpClientProvider.currentPrefs
+    ): String? = fetchHtmlWithStatus(url, referer, prefs).html
 
     private fun uniqueKey(url: String, cropRect: io.github.amirgamet1144.imagegrab.domain.model.SpriteCropRect?): String {
         val base = url.substringBefore('#').trim()
@@ -537,28 +587,31 @@ class ImageExtractor {
             return clean
         }
 
-        // 1. Explicit rel="next"
-        doc.select("a[rel~=next], link[rel~=next]").forEach { el ->
-            resolveAndAccept(el.attr("href"))?.let { url ->
+        // 1. Explicit rel="next" and data-next attributes
+        doc.select("a[rel~=next], link[rel~=next], a[data-next-page], button[data-next-page]").forEach { el ->
+            val attr = el.attr("href").ifBlank { el.attr("data-next-page") }
+            resolveAndAccept(attr)?.let { url ->
                 found.putIfAbsent(UrlUtils.canonicalKey(url), url)
             }
         }
 
         // 2. Numeric pagination patterns & next buttons inside pagination bars/tables
-        val pageQueryRegex = Regex("""[?&](?:p|page|pg|paged|start|offset)=\d+""", RegexOption.IGNORE_CASE)
+        val pageQueryRegex = Regex("""[?&](?:p|page|pg|paged|start|offset|from|pageNum)=\d+""", RegexOption.IGNORE_CASE)
         val pagePathRegex = Regex("""/(?:page|p)/\d+(?:/|$|\?)""", RegexOption.IGNORE_CASE)
-        val nextTextSet = setOf(">", "»", "›", "next", "next ›", "next »", "بعدی", "صفحه بعد")
+        val nextTextSet = setOf(">", "»", "›", "next", "next ›", "next »", "next page", "load more", "بعدی", "صفحه بعد")
 
         doc.select("a[href]").forEach { a ->
             val rawHref = a.attr("href")
             val text = a.text().trim().lowercase()
             val aria = a.attr("aria-label").trim().lowercase()
-            val inPager = a.closest(".pagination, .pager, .ptt, .ptb, .pages, nav[aria-label*=pag], td.ptds, div[class*=pag]") != null
+            val testId = a.attr("data-testid").trim().lowercase()
+            val inPager = a.closest(".pagination, .pager, .ptt, .ptb, .pages, nav[aria-label*=pag], td.ptds, div[class*=pag], section[class*=pag]") != null
             val matchesPattern = pageQueryRegex.containsMatchIn(rawHref) || pagePathRegex.containsMatchIn(rawHref)
-            val isNextButton = text in nextTextSet || aria.contains("next") || a.hasClass("next")
+            val isNextButton = text in nextTextSet || aria.contains("next") || testId.contains("next") ||
+                a.hasClass("next") || a.hasClass("pagination-next")
             val isNumericInPager = inPager && text.matches(Regex("""^\d{1,3}$"""))
 
-            if (isNextButton || isNumericInPager || (matchesPattern && (inPager || text.matches(Regex("""^\d{1,3}$"""))))) {
+            if (isNextButton || isNumericInPager || (matchesPattern && (inPager || text.matches(Regex("""^\d{1,3}$""")) || aria.contains("page")))) {
                 resolveAndAccept(rawHref)?.let { url ->
                     found.putIfAbsent(UrlUtils.canonicalKey(url), url)
                 }
@@ -611,6 +664,7 @@ class ImageExtractor {
 
         val delayMs = prefs.deepScanDelayMs.coerceIn(0, 2000).toLong()
         var pagesScanned = 1
+        var collectedImages: List<ExtractedImage> = firstParsed.images
         onIndexProgress(pagesScanned, (pagesScanned + queue.size).coerceAtMost(maxPages), mergedLinks.size)
 
         while (queue.isNotEmpty() && pagesScanned < maxPages) {
@@ -619,12 +673,19 @@ class ImageExtractor {
             if (!visited.add(nextKey)) continue
 
             if (delayMs > 0L) delay(delayMs)
-            val pageHtml = fetchHtml(nextUrl, referer = startUrl, prefs = prefs)
+            val fetchRes = fetchHtmlWithStatus(nextUrl, referer = startUrl, prefs = prefs)
+            if (fetchRes.isRateLimited) {
+                break
+            }
+            val pageHtml = fetchRes.html
             pagesScanned++
 
             if (!pageHtml.isNullOrBlank()) {
                 val parsedPage = parseDocument(pageHtml, nextUrl, prefs = prefs)
                 addLinks(parsedPage.galleryLinks)
+                if (parsedPage.images.isNotEmpty()) {
+                    collectedImages = mergeUniqueImages(collectedImages, parsedPage.images)
+                }
                 parsedPage.paginationUrls.forEach { discovered ->
                     val dKey = UrlUtils.canonicalKey(discovered)
                     if (dKey !in visited && queuedKeys.add(dKey) && (pagesScanned + queue.size) < maxPages) {
@@ -642,7 +703,8 @@ class ImageExtractor {
             galleryLinks = deduped,
             pagesScanned = pagesScanned,
             totalDiscoveredPages = pagesScanned + queue.size,
-            stoppedAtMaxPages = hitCap
+            stoppedAtMaxPages = hitCap,
+            pageImages = collectedImages
         )
     }
 
@@ -658,7 +720,19 @@ class ImageExtractor {
         images.map { img ->
             async(Dispatchers.IO) {
                 if (img.isTrackingPixel || img.isDeepScanned || img.isSpriteTile) return@async img
+                // Skip redundant HEAD/probe requests when dimensions and MIME format are already known from srcset/JSON-LD/HTML
+                val hasKnownDimensions = (img.width != null && img.width > 0) && (img.height != null && img.height > 0)
+                val hasKnownFormat = img.format != ImageFormat.UNKNOWN
+                val isRichMetadataSource = img.sourceType == ImageSourceType.SRCSET ||
+                    img.sourceType == ImageSourceType.JSON_LD ||
+                    img.sourceType == ImageSourceType.META_OG
+                if (hasKnownDimensions && hasKnownFormat &&
+                    (isRichMetadataSource || maxOf(img.width ?: 0, img.height ?: 0) >= 600)
+                ) {
+                    return@async img
+                }
                 val candidates = UrlUtils.buildOriginalUrlCandidates(img.url)
+                    .filterNot { it.substringBefore('#') == img.url.substringBefore('#') }
                 if (candidates.isEmpty() || probeCount.get() >= maxProbes) return@async img
                 probeCount.incrementAndGet()
 
@@ -684,37 +758,125 @@ class ImageExtractor {
         }.awaitAll()
     }
 
+    data class DeepScanBatchResult(
+        val images: List<ExtractedImage>,
+        val skippedOrBlockedCount: Int,
+        val rateLimited: Boolean = false
+    )
+
     suspend fun deepScanGalleryLinks(
         galleryLinks: List<Pair<String, String>>,
         sourceUrl: String,
         prefs: AppPreferences = HttpClientProvider.currentPrefs,
-        onProgress: (scanned: Int, total: Int, foundSoFar: Int) -> Unit
-    ): List<ExtractedImage> = coroutineScope {
-        val targets = if (prefs.deepScanUnlimited) galleryLinks else galleryLinks.take(prefs.deepScanLimit.coerceIn(5, 500))
-        if (targets.isEmpty()) return@coroutineScope emptyList()
+        onProgress: (scanned: Int, total: Int, foundSoFar: Int) -> Unit,
+        onImageFound: ((ExtractedImage) -> Unit)? = null
+    ): List<ExtractedImage> = deepScanGalleryLinksWithStats(
+        galleryLinks = galleryLinks,
+        sourceUrl = sourceUrl,
+        prefs = prefs,
+        onProgress = onProgress,
+        onImageFound = onImageFound
+    ).images
 
-        val semaphore = Semaphore(prefs.deepScanWorkers.coerceIn(1, 10))
-        val delayMs = prefs.deepScanDelayMs.coerceIn(0, 2000).toLong()
+    suspend fun deepScanGalleryLinksWithStats(
+        galleryLinks: List<Pair<String, String>>,
+        sourceUrl: String,
+        prefs: AppPreferences = HttpClientProvider.currentPrefs,
+        onProgress: (scanned: Int, total: Int, foundSoFar: Int) -> Unit,
+        onImageFound: ((ExtractedImage) -> Unit)? = null
+    ): DeepScanBatchResult = coroutineScope {
+        val targets = if (prefs.deepScanUnlimited) galleryLinks else galleryLinks.take(prefs.deepScanLimit.coerceIn(5, 500))
+        if (targets.isEmpty()) return@coroutineScope DeepScanBatchResult(emptyList(), 0)
+
+        // Apply gentle default pacing when user left delay at 0 to avoid triggering HTTP 429 / Error 1015
+        val effectiveWorkers = if (prefs.deepScanDelayMs == 0) {
+            prefs.deepScanWorkers.coerceIn(1, 2)
+        } else {
+            prefs.deepScanWorkers.coerceIn(1, 10)
+        }
+        val delayMs = if (prefs.deepScanDelayMs == 0) {
+            250L
+        } else {
+            prefs.deepScanDelayMs.coerceIn(0, 2000).toLong()
+        }
+        val semaphore = Semaphore(effectiveWorkers)
         val scanned = AtomicInteger(0)
         val found = AtomicInteger(0)
+        val skipped = AtomicInteger(0)
+        val rateLimitTripped = java.util.concurrent.atomic.AtomicBoolean(false)
 
         val results = targets.mapIndexed { idx, (itemPageUrl, thumbPreviewUrl) ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {
+                    if (rateLimitTripped.get()) {
+                        skipped.incrementAndGet()
+                        onProgress(scanned.incrementAndGet(), targets.size, found.get())
+                        return@withPermit null
+                    }
                     if (delayMs > 0L && idx > 0) delay(delayMs)
-                    val html = fetchHtml(itemPageUrl, referer = sourceUrl, prefs = prefs)
+                    if (rateLimitTripped.get()) {
+                        skipped.incrementAndGet()
+                        onProgress(scanned.incrementAndGet(), targets.size, found.get())
+                        return@withPermit null
+                    }
+                    var fetch = fetchHtmlWithStatus(itemPageUrl, referer = sourceUrl, prefs = prefs)
+                    if (fetch.isRateLimited) {
+                        if (rateLimitTripped.compareAndSet(false, true)) {
+                            HttpClientProvider.recordDiagnosticLog("Deep Scan circuit breaker tripped by HTTP 429 / Error 1015")
+                        }
+                        skipped.incrementAndGet()
+                        onProgress(scanned.incrementAndGet(), targets.size, found.get())
+                        return@withPermit null
+                    }
+                    // Retry once only for non-rate-limit transient empty/403 responses
+                    if (fetch.html.isNullOrBlank() || fetch.isBlocked) {
+                        val backoffMs = (800L..1200L).random()
+                        delay(backoffMs)
+                        if (rateLimitTripped.get()) {
+                            skipped.incrementAndGet()
+                            onProgress(scanned.incrementAndGet(), targets.size, found.get())
+                            return@withPermit null
+                        }
+                        HttpClientProvider.syncWebViewCookiesForUrl(itemPageUrl)
+                        fetch = fetchHtmlWithStatus(itemPageUrl, referer = sourceUrl, prefs = prefs)
+                        if (fetch.isRateLimited) {
+                            if (rateLimitTripped.compareAndSet(false, true)) {
+                                HttpClientProvider.recordDiagnosticLog("Deep Scan circuit breaker tripped on retry (HTTP 429 / Error 1015)")
+                            }
+                            skipped.incrementAndGet()
+                            onProgress(scanned.incrementAndGet(), targets.size, found.get())
+                            return@withPermit null
+                        }
+                    }
+                    val html = fetch.html
                     val bestImage = if (!html.isNullOrBlank()) {
                         extractBestHeroImage(html, itemPageUrl, thumbPreviewUrl, idx, prefs)
                     } else null
+                    if (bestImage == null) {
+                        skipped.incrementAndGet()
+                    } else {
+                        found.incrementAndGet()
+                        if (!rateLimitTripped.get()) {
+                            onImageFound?.invoke(bestImage)
+                        }
+                    }
                     val currentScanned = scanned.incrementAndGet()
-                    val currentFound = if (bestImage != null) found.incrementAndGet() else found.get()
-                    onProgress(currentScanned, targets.size, currentFound)
+                    onProgress(currentScanned, targets.size, found.get())
                     bestImage
                 }
             }
         }.awaitAll().filterNotNull()
 
-        results.distinctBy { it.url.substringBefore('#') }
+        val unique = results.distinctBy { it.url.substringBefore('#') }
+        if (skipped.get() > 0) {
+            val tag = if (rateLimitTripped.get()) "rate-limited/skipped" else "skipped/blocked"
+            HttpClientProvider.recordDiagnosticLog("Deep Scan $tag ${skipped.get()}/${targets.size} items")
+        }
+        DeepScanBatchResult(
+            images = unique,
+            skippedOrBlockedCount = skipped.get(),
+            rateLimited = rateLimitTripped.get()
+        )
     }
 
     private suspend fun extractBestHeroImage(
@@ -832,7 +994,8 @@ class ImageExtractor {
         }.take(3)
 
         for ((href, needsStrictProbe) in hrefLinks) {
-            if (needsStrictProbe) {
+            val knownFormat = ImageFormat.fromUrlOrMime(href)
+            if (needsStrictProbe && knownFormat == ImageFormat.UNKNOWN) {
                 val probe = probeImageUrl(href, itemPageUrl, prefs)
                 if (probe != null && probe.mimeType?.startsWith("image/", ignoreCase = true) == true) {
                     return buildHeroResult(href, mime = probe.mimeType, sizeBytes = probe.contentLength)
@@ -962,10 +1125,13 @@ class ImageExtractor {
             accept = "image/*,*/*;q=0.8",
             headOnly = true
         )
+        var lastHeadStatus = 0
         val headResult = HttpClientProvider.executeWithRetry(
             request = headReq,
             timeoutSec = prefs.deepScanTimeoutSec,
-            maxRetries = prefs.maxRetries.coerceAtMost(1)
+            maxRetries = prefs.maxRetries.coerceAtMost(1),
+            retryOn429 = false,
+            onStatusCode = { lastHeadStatus = it }
         ) { res ->
             val mime = res.header("Content-Type")
             if (mime != null && !mime.startsWith("image/", ignoreCase = true)) return@executeWithRetry null
@@ -974,6 +1140,8 @@ class ImageExtractor {
             ProbeInfo(mime, len)
         }
         if (headResult != null) return headResult
+        // Do not send a second Range request if server already returned 404, 410, or 429
+        if (lastHeadStatus in listOf(404, 410, 429)) return null
 
         val rangeReq = HttpClientProvider.buildRequest(
             url = url,
@@ -984,7 +1152,8 @@ class ImageExtractor {
         return HttpClientProvider.executeWithRetry(
             request = rangeReq,
             timeoutSec = prefs.deepScanTimeoutSec,
-            maxRetries = 0
+            maxRetries = 0,
+            retryOn429 = false
         ) { res ->
             val mime = res.header("Content-Type")
             if (mime != null && !mime.startsWith("image/", ignoreCase = true)) return@executeWithRetry null
