@@ -30,10 +30,13 @@ data class GitHubReleaseInfo(
 
 sealed interface UpdateCheckResult {
     data class Success(val release: GitHubReleaseInfo) : UpdateCheckResult
+    data object NoReleaseFound : UpdateCheckResult
     data class Error(val message: String) : UpdateCheckResult
 }
 
 object GitHubUpdater {
+
+    const val REPOSITORY_SLUG = "amirgamet1144-arch/ImageGrab"
 
     fun currentVersionName(): String = BuildConfig.VERSION_NAME
 
@@ -42,13 +45,13 @@ object GitHubUpdater {
             .removePrefix("https://github.com/")
             .removePrefix("http://github.com/")
             .trim('/')
-        return cleaned.ifBlank { "amirgamet1144-arch/ImageGrab" }
+        return cleaned.ifBlank { REPOSITORY_SLUG }
     }
 
-    suspend fun checkLatestRelease(repoSlug: String): UpdateCheckResult = withContext(Dispatchers.IO) {
+    suspend fun checkLatestRelease(repoSlug: String = REPOSITORY_SLUG): UpdateCheckResult = withContext(Dispatchers.IO) {
         val slug = normalizeRepoSlug(repoSlug)
         if (!slug.contains('/') || slug.split('/').size != 2) {
-            return@withContext UpdateCheckResult.Error("Invalid repository format (owner/repo)")
+            return@withContext UpdateCheckResult.Error("Invalid repository format")
         }
         val apiUrl = "https://api.github.com/repos/$slug/releases/latest"
         val req = Request.Builder()
@@ -59,6 +62,10 @@ object GitHubUpdater {
         return@withContext try {
             HttpClientProvider.http1FallbackClientForTimeout(15).newCall(req).execute().use { res ->
                 if (!res.isSuccessful) {
+                    if (res.code == 404) {
+                        DiagnosticLogger.info(LogCategory.UPDATE, "Update check returned HTTP 404 (no public release) repo=$slug")
+                        return@use UpdateCheckResult.NoReleaseFound
+                    }
                     DiagnosticLogger.warn(LogCategory.UPDATE, "Update check failed repo=$slug HTTP ${res.code}")
                     return@use UpdateCheckResult.Error("HTTP ${res.code}")
                 }
@@ -104,6 +111,8 @@ object GitHubUpdater {
                     )
                 )
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             val err = t.localizedMessage ?: t.javaClass.simpleName
             DiagnosticLogger.error(LogCategory.UPDATE, "Update check error repo=$slug: $err")

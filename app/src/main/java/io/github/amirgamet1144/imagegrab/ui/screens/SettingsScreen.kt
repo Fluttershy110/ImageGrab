@@ -78,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -1084,12 +1085,17 @@ private fun HighlightSettingBox(
         label = "highlightSettingBorder"
     )
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = if (active) RoundedCornerShape(14.dp) else RectangleShape,
         color = bgColor,
         border = if (active) BorderStroke(1.5.dp, borderColor) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Box(modifier = Modifier.padding(horizontal = if (active) 8.dp else 0.dp, vertical = if (active) 6.dp else 0.dp)) {
+        Box(
+            modifier = Modifier.padding(
+                horizontal = if (active) 8.dp else 6.dp,
+                vertical = if (active) 6.dp else 4.dp
+            )
+        ) {
             content()
         }
     }

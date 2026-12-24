@@ -154,9 +154,13 @@ object LogExportHelper {
                 arr.toString(2)
             }
             LogExportFormat.CSV -> buildString {
-                appendLine("timestamp,message")
+                appendLine("timestamp,level,category,message")
                 for (e in safeEntries) {
                     append(escapeCsv(e.timestamp))
+                    append(',')
+                    append(escapeCsv(e.level))
+                    append(',')
+                    append(escapeCsv(e.category))
                     append(',')
                     appendLine(escapeCsv(e.message))
                 }
@@ -165,7 +169,16 @@ object LogExportHelper {
     }
 
     private fun escapeCsv(value: String): String {
-        val escaped = value.replace("\"", "\"\"")
+        val normalized = value
+            .replace("\r\n", " ")
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+        val formulaSafe = if (normalized.isNotEmpty() && normalized[0] in charArrayOf('=', '+', '-', '@', '\t')) {
+            "'$normalized"
+        } else {
+            normalized
+        }
+        val escaped = formulaSafe.replace("\"", "\"\"")
         return "\"$escaped\""
     }
 

@@ -32,7 +32,8 @@ object NetworkDiagnosticsHelper {
         value.toLongOrNull()?.let { return it.coerceIn(0L, 86_400L) * 1000L }
         return runCatching {
             val format = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US)
-            (format.parse(value)!!.time - System.currentTimeMillis()).coerceAtLeast(0L)
+            val parsed = format.parse(value) ?: return@runCatching null
+            (parsed.time - System.currentTimeMillis()).coerceAtLeast(0L)
         }.getOrNull()
     }
 }

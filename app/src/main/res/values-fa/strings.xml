@@ -163,11 +163,11 @@
     <!-- Settings -->
     <string name="settings_title">تنظیمات</string>
     <string name="settings_section_style">سبک بصری</string>
-    <string name="style_expressive">پویا (Expressive)</string>
+    <string name="style_expressive">پویا</string>
     <string name="style_expressive_desc">گوشه‌های نرم ۲۴–۲۸dp، سطوح رنگی پرانرژی و دکمه‌های کپسولی</string>
-    <string name="style_minimalist">مینیمال (Minimalist)</string>
+    <string name="style_minimalist">مینیمال</string>
     <string name="style_minimalist_desc">تمرکز کامل بر عکس، خطوط ظریف و فضای سفید آرام</string>
-    <string name="style_oled">سیاه مطلق (OLED)</string>
+    <string name="style_oled">سیاه مطلق</string>
     <string name="style_oled_desc">پس‌زمینه واقعی #000000 برای نمایشگرهای AMOLED</string>
     <string name="settings_section_theme">ظاهر</string>
     <string name="theme_mode_label">حالت تم</string>
@@ -376,8 +376,8 @@
     <string name="palette_amber">کهربایی</string>
     <string name="dark_theme_split_title">تم تاریک</string>
     <string name="language_label">زبان برنامه</string>
-    <string name="lang_persian">فارسی (راست‌به‌چپ)</string>
-    <string name="lang_english">English (چپ‌به‌راست)</string>
+    <string name="lang_persian">فارسی</string>
+    <string name="lang_english">English</string>
     <string name="btn_cancel">انصراف</string>
 
     <!-- Sequential Naming Templates -->
@@ -493,6 +493,7 @@
     <string name="updater_repo_label">نام مخزن (owner/repo)</string>
     <string name="updater_open_github">باز کردن گیت‌هاب</string>
     <string name="updater_check_btn">بررسی نسخه</string>
+    <string name="updater_no_release_found">هنوز نسخه عمومی منتشر نشده است.</string>
     <string name="updater_error">خطا در بررسی نسخه: %1$s</string>
     <string name="updater_new_version">نسخه جدید موجود است: %1$s ← %2$s</string>
     <string name="updater_up_to_date">برنامه به‌روز است (%1$s)</string>
@@ -510,7 +511,7 @@
     <string name="proxy_mode_label">حالت مسیریابی</string>
     <string name="proxy_mode_global">سراسری</string>
     <string name="proxy_mode_per_domain">به ازای هر دامنه</string>
-    <string name="proxy_per_domain_hint">سایت‌های عادی مستقیم می‌مانند. برای سایت‌های محدودشده منطقه‌ای، در پروفایل دامنه یا تنظیمات گالری گزینه «پروکسی» را انتخاب کنید. در خطای HTTP 429 / Error 1015 هیچ سوییچ خودکاری روی پروکسی انجام نمی‌شود.</string>
+    <string name="proxy_per_domain_hint">سایت‌های عادی مستقیم می‌مانند. برای سایت‌های محدودشده منطقه‌ای، در پروفایل دامنه یا تنظیمات گالری گزینه «پروکسی» را انتخاب کنید.</string>
     <string name="proxy_type_label">نوع پروکسی</string>
     <string name="proxy_local_preset">محلی (127.0.0.1)</string>
     <string name="proxy_host_label">آدرس میزبان</string>
@@ -521,7 +522,7 @@
     <string name="proxy_test_ok">%1$d میلی‌ثانیه • متصل</string>
     <string name="proxy_test_fail">ناموفق: %1$s</string>
     <string name="overrides_use_proxy_title">مسیریابی شبکه برای این دامنه</string>
-    <string name="overrides_use_proxy_desc">برای سایت‌های عادی «مستقیم» و برای سایت‌های نیازمند IP منطقه‌ای «پروکسی» را انتخاب کنید. در خطای 429/1015 سوییچ خودکار انجام نمی‌شود.</string>
+    <string name="overrides_use_proxy_desc">برای سایت‌های عادی «مستقیم» و برای سایت‌های نیازمند IP منطقه‌ای «پروکسی» را انتخاب کنید.</string>
     <string name="overrides_proxy_default">پیش‌فرض سراسری</string>
     <string name="overrides_proxy_direct">مستقیم</string>
     <string name="overrides_proxy_use">پروکسی</string>
@@ -540,10 +541,10 @@
     <string name="troubleshoot_crash_log_clear">پاک کردن</string>
     <string name="troubleshoot_crash_log_cleared_toast">گزارش کرش پاک شد</string>
     <string name="rate_limit_error_title">وب‌سایت موقتاً درخواست‌ها را محدود کرد (HTTP 429 / Error 1015)</string>
-    <string name="rate_limit_error_desc">وب‌سایت درخواست‌های این اتصال را موقتاً محدود کرده است و ImageGrab برای احترام به محدودیت سایت متوقف شد. اپلیکیشن به‌صورت خودکار IP عوض نمی‌کند و تلاش مجدد تهاجمی انجام نمی‌دهد.</string>
-    <string name="rate_limit_error_desc_retry_after">وب‌سایت درخواست‌های این اتصال را موقتاً محدود کرده است (زمان انتظار پیشنهادی: حدود %1$d ثانیه) و ImageGrab برای احترام به محدودیت سایت متوقف شد. اپلیکیشن به‌صورت خودکار IP عوض نمی‌کند و تلاش مجدد تهاجمی انجام نمی‌دهد.</string>
+    <string name="rate_limit_error_desc">وب‌سایت درخواست‌های این اتصال را موقتاً محدود کرده است و ImageGrab برای احترام به محدودیت سایت متوقف شد.</string>
+    <string name="rate_limit_error_desc_retry_after">وب‌سایت درخواست‌های این اتصال را موقتاً محدود کرده است (زمان انتظار پیشنهادی: حدود %1$d ثانیه) و ImageGrab برای احترام به محدودیت سایت متوقف شد.</string>
     <string name="rate_limit_guidance">کارهایی که می‌توانید به‌صورت دستی انجام دهید:\n• کمی صبر کنید و بعداً دوباره تلاش کنید\n• به پروفایل «محتاط» (سرعت کمتر، درخواست‌های کمتر) بروید\n• صفحه را عادی در مرورگر داخلی باز کنید یا تنظیمات شبکه / پروکسی دامنه‌ای خود را دستی تغییر دهید</string>
-    <string name="gallery_rate_limited_banner">%1$d تصویر پیش از توقف دریافت شد — %2$d مورد باقی‌مانده به دلیل محدودیت نرخ سایت (HTTP 429 / Error 1015) رد شد. ImageGrab برای احترام به محدودیت سایت متوقف شد و به‌صورت خودکار IP عوض نمی‌کند.</string>
+    <string name="gallery_rate_limited_banner">%1$d تصویر پیش از توقف دریافت شد — %2$d مورد باقی‌مانده به دلیل محدودیت نرخ سایت (HTTP 429 / Error 1015) رد شد.</string>
     <string name="rate_limit_action_retry_later">بعداً تلاش می‌کنم</string>
     <string name="rate_limit_action_cautious">استفاده از پروفایل محتاط</string>
     <string name="rate_limit_action_network_settings">تنظیمات شبکه / پروکسی</string>

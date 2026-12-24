@@ -99,7 +99,7 @@ class QuickGrabActivity : ComponentActivity() {
                                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                                 putExtra(MainActivity.EXTRA_SHARED_URL, targetUrl)
                             }
-                            startActivity(launch)
+                            runCatching { startActivity(launch) }
                             finish()
                         },
                         onDownloadAll = { projectName, images ->

@@ -111,7 +111,7 @@ fun MiniLiveStatusBar(
                 )
             }
             else -> {
-                val scan = scanState as ScanState.Scanning
+                val scan = scanState as? ScanState.Scanning ?: return@AnimatedVisibility
                 val title = when {
                     scan.phase == ScanPhase.DEEP_SCANNING && scan.totalPages > 0 ->
                         stringResource(

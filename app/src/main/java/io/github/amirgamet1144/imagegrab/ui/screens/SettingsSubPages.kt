@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1237,11 +1238,10 @@ fun AboutAndUpdatesSubPage(
     viewModel: MainGrabViewModel
 ) {
     val context = LocalContext.current
-    val tokens = LocalStyleTokens.current
     val scope = rememberCoroutineScope()
-    var repoText by remember(preferences.githubRepoSlug) { mutableStateOf(preferences.githubRepoSlug) }
     var checking by remember { mutableStateOf(false) }
     var releaseInfo by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+    var noReleaseFound by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
@@ -1283,41 +1283,20 @@ fun AboutAndUpdatesSubPage(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
-                OutlinedTextField(
-                    value = repoText,
-                    onValueChange = {
-                        repoText = it
-                        viewModel.setGithubRepoSlug(it)
-                    },
-                    label = { Text(stringResource(R.string.updater_repo_label)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(tokens.inputCorner),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            val slug = GitHubUpdater.normalizeRepoSlug(repoText)
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$slug"))
-                            runCatching { context.startActivity(intent) }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.updater_open_github), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
                     Button(
                         onClick = {
                             checking = true
+                            noReleaseFound = false
                             errorMessage = null
                             releaseInfo = null
                             scope.launch {
-                                when (val res = GitHubUpdater.checkLatestRelease(repoText)) {
+                                when (val res = GitHubUpdater.checkLatestRelease()) {
                                     is UpdateCheckResult.Success -> releaseInfo = res.release
+                                    UpdateCheckResult.NoReleaseFound -> noReleaseFound = true
                                     is UpdateCheckResult.Error -> errorMessage = res.message
                                 }
                                 checking = false
@@ -1325,17 +1304,50 @@ fun AboutAndUpdatesSubPage(
                         },
                         enabled = !checking && !downloading,
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("check_updates_button")
                     ) {
                         if (checking) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.updater_check_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.updater_check_btn),
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://github.com/${GitHubUpdater.REPOSITORY_SLUG}")
+                            )
+                            runCatching { context.startActivity(intent) }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.updater_open_github),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                if (noReleaseFound) {
+                    Text(
+                        text = stringResource(R.string.updater_no_release_found),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 errorMessage?.let { err ->

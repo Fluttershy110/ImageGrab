@@ -43,14 +43,15 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
             runCatching {
                 val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
                     .format(java.util.Date())
-                // Scrub any URLs from exception messages so no browsing data/tokens are stored
-                val rawMsg = throwable.message.orEmpty()
-                    .replace(Regex("""https?://\S+"""), "[redacted-url]")
+                // Scrub URLs, credentials, cookies, tokens, and sensitive params from crash reports
+                val rawMsg = io.github.amirgamet1144.imagegrab.util.LogExportHelper.scrubSensitiveData(
+                    throwable.message.orEmpty().replace(Regex("""https?://\S+"""), "[redacted-url]")
+                )
                 val sw = java.io.StringWriter()
                 throwable.printStackTrace(java.io.PrintWriter(sw))
-                val scrubbedTrace = sw.toString()
-                    .replace(Regex("""https?://\S+"""), "[redacted-url]")
-                    .take(12_000)
+                val scrubbedTrace = io.github.amirgamet1144.imagegrab.util.LogExportHelper.scrubSensitiveData(
+                    sw.toString().replace(Regex("""https?://\S+"""), "[redacted-url]")
+                ).take(12_000)
                 val report = buildString {
                     appendLine("Time: $stamp")
                     appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")

@@ -687,12 +687,12 @@ private fun ImageGrabRoot(
         )
     }
 
-    if (showDownloadSheet && scanState is ScanState.Success) {
-        val success = scanState as ScanState.Success
-        val selectedCount = success.images.count { it.isSelected }
+    val downloadSuccess = scanState as? ScanState.Success
+    if (showDownloadSheet && downloadSuccess != null) {
+        val selectedCount = downloadSuccess.images.count { it.isSelected }
         DownloadConfigSheet(
-            pageTitle = success.pageTitle,
-            sourceUrl = success.sourceUrl,
+            pageTitle = downloadSuccess.pageTitle,
+            sourceUrl = downloadSuccess.sourceUrl,
             visibleCount = visibleImages.size,
             selectedCount = selectedCount,
             preferences = prefs,
@@ -729,9 +729,10 @@ private fun ImageGrabRoot(
         )
     }
 
-    if (showOverridesSheet && scanState is ScanState.Success) {
-        val currentDomain = remember((scanState as ScanState.Success).sourceUrl) {
-            UrlUtils.extractDomain((scanState as ScanState.Success).sourceUrl)
+    val overridesSuccess = scanState as? ScanState.Success
+    if (showOverridesSheet && overridesSuccess != null) {
+        val currentDomain = remember(overridesSuccess.sourceUrl) {
+            UrlUtils.extractDomain(overridesSuccess.sourceUrl)
         }
         GalleryOverridesSheet(
             domain = currentDomain,

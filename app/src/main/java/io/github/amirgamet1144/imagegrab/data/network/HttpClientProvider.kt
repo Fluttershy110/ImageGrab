@@ -443,9 +443,12 @@ object HttpClientProvider {
                     error = if (res.code >= 400) "HTTP ${res.code}" else null
                 )
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             val safeError = (t.localizedMessage ?: t.javaClass.simpleName)
                 .let { msg -> if (config.password.isNotEmpty()) msg.replace(config.password, "***") else msg }
+                .let { msg -> if (config.username.length >= 3) msg.replace(config.username, "***") else msg }
             DiagnosticLogger.error(
                 LogCategory.PROXY,
                 "Proxy test failed ${config.type.name} ${config.host.trim()}:${config.port} -> ${t.javaClass.simpleName}: $safeError"

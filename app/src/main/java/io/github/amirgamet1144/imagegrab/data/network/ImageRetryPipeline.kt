@@ -464,6 +464,8 @@ object ImageRetryPipeline {
                 shortReason = reason,
                 elapsedMs = elapsedMs
             )
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
             val reason = formatShortFailureReason(code = null, is1015 = false, throwable = t)
@@ -479,44 +481,68 @@ object ImageRetryPipeline {
     }
 
     private fun decodeBitmapSafely(bytes: ByteArray, cropRect: SpriteCropRect?): Bitmap? {
-        // Use BitmapFactory first with bounds/downsampling for thumbnails; fall back to ImageDecoder on API 28+ (AVIF/HEIF)
-        val factoryBitmap = runCatching {
-            if (cropRect != null) {
-                val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
-                SpriteCropHelper.cropBitmap(raw, cropRect)
-            } else {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                    val sample = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_DECODE_DIM, MAX_DECODE_DIM)
-                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        // Use BitmapFactory first with bounds/downsampling for thumbnails and sprites; fall back to ImageDecoder on API 28+ (AVIF/HEIF)
+        val factoryBitmap = try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                val maxDim = if (cropRect != null) 4096 else MAX_DECODE_DIM
+                val sample = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDim, maxDim)
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                if (raw != null && cropRect != null) {
+                    val scaledCrop = if (!cropRect.isNormalized && sample > 1) {
+                        cropRect.copy(
+                            x = cropRect.x / sample,
+                            y = cropRect.y / sample,
+                            width = cropRect.width / sample,
+                            height = cropRect.height / sample
+                        )
+                    } else cropRect
+                    val cropped = SpriteCropHelper.cropBitmap(raw, scaledCrop)
+                    if (cropped !== raw && !raw.isRecycled) raw.recycle()
+                    cropped
                 } else {
-                    null
+                    raw
                 }
+            } else {
+                null
             }
-        }.getOrNull()
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
+        }
         if (factoryBitmap != null) return factoryBitmap
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return runCatching {
+            return try {
                 val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
                 val bmp = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    if (cropRect == null) {
-                        val w = info.size.width
-                        val h = info.size.height
-                        if (w > MAX_DECODE_DIM || h > MAX_DECODE_DIM) {
-                            val scale = minOf(MAX_DECODE_DIM.toFloat() / w, MAX_DECODE_DIM.toFloat() / h)
-                            decoder.setTargetSize(
-                                (w * scale).toInt().coerceAtLeast(1),
-                                (h * scale).toInt().coerceAtLeast(1)
-                            )
-                        }
+                    val maxDim = if (cropRect != null) 4096 else MAX_DECODE_DIM
+                    val w = info.size.width
+                    val h = info.size.height
+                    if (w > maxDim || h > maxDim) {
+                        val scale = minOf(maxDim.toFloat() / w, maxDim.toFloat() / h)
+                        decoder.setTargetSize(
+                            (w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1)
+                        )
                     }
                 }
-                if (cropRect != null) SpriteCropHelper.cropBitmap(bmp, cropRect) else bmp
-            }.getOrNull()
+                if (cropRect != null) {
+                    val cropped = SpriteCropHelper.cropBitmap(bmp, cropRect)
+                    if (cropped !== bmp && !bmp.isRecycled) bmp.recycle()
+                    cropped
+                } else {
+                    bmp
+                }
+            } catch (_: OutOfMemoryError) {
+                null
+            } catch (_: Exception) {
+                null
+            }
         }
         return null
     }

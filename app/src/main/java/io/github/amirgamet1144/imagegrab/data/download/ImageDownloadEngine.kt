@@ -24,6 +24,7 @@ import io.github.amirgamet1144.imagegrab.domain.model.MaxWidthOption
 import io.github.amirgamet1144.imagegrab.domain.model.OutputFormat
 import io.github.amirgamet1144.imagegrab.domain.model.QualityPreset
 import io.github.amirgamet1144.imagegrab.domain.model.SpriteCropRect
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -135,6 +136,8 @@ class ImageDownloadEngine(
                         else HttpResult.HttpError(0, "Storage write failed")
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (ex: Throwable) {
                 if (!forceHttp1Close && HttpClientProvider.isConnectionResetError(ex)) {
                     return executeAttempt(includeReferer = includeReferer, forceHttp1Close = true)
@@ -257,6 +260,8 @@ class ImageDownloadEngine(
                                     } else raw
                                 }
                             )
+                        } catch (ce: CancellationException) {
+                            throw ce
                         } catch (ex: Throwable) {
                             if (!forceHttp1Close && HttpClientProvider.isConnectionResetError(ex)) {
                                 fetchZipBytes(includeReferer = includeReferer, forceHttp1Close = true)
@@ -293,6 +298,9 @@ class ImageDownloadEngine(
             }
             outputInfo.onComplete(true)
             ZipExportResult(outputInfo.displayPath, saved, failed)
+        } catch (ce: CancellationException) {
+            outputInfo.onComplete(false)
+            throw ce
         } catch (t: Throwable) {
             outputInfo.onComplete(false)
             ZipExportResult(null, saved, failed + images.drop(saved).map { it to (t.localizedMessage ?: "ZIP error") })
