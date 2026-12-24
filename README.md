@@ -36,14 +36,14 @@
 </div>
 
 > [!IMPORTANT]
-> ImageGrab runs entirely on your device with no accounts, no analytics, and no remote servers. Downloads go directly to your chosen folder, rate-limited sites (`HTTP 429` / `Error 1015`) pause cleanly so limits are respected, and protected pages can be opened once in the built-in Mini Browser to sync session cookies before scanning.
+> ImageGrab runs entirely on your device with no accounts, no analytics, and no remote servers. Downloads go directly to your chosen folder, and protected pages can be opened once in the built-in Mini Browser to sync session cookies before scanning.
 
 ---
 
 <a id="whats-new"></a>
 ## What's New in v1.1.0
 
-- **Multi-Strategy Tap-to-Retry**: Manual retries on failed gallery cards clear stale sockets, bypass memory/disk cache, and step through standard fetch, HTTP/1.1 `Connection: close`, no-`Referer` fallback (`403`), and preview fallback URLs while aborting immediately on `429` / `1015`.
+- **Multi-Strategy Tap-to-Retry**: Manual retries on failed gallery cards clear stale sockets, bypass memory/disk cache, and step through standard fetch, HTTP/1.1 `Connection: close`, no-`Referer` fallback (`403`), and preview fallback URLs.
 - **Network & VPN Change Handling**: Detects OS default network or VPN switches, evicts stale connection pools automatically, and resets local cooldowns belonging to the previous network.
 - **Resumable Deep Scan Checkpoints**: Pause or stop a Deep Scan mid-run (`30 / 100`) without losing discovered images, then resume cleanly from the remaining items.
 - **Mini Browser Session Guidance**: Recommends opening previously failing or verification-protected domains in the Mini Browser first so flushed cookies and the exact WebView `User-Agent` carry through to crawling, thumbnails, and downloads.
