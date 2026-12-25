@@ -139,14 +139,19 @@ fun StripSplitterSheet(
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
-                val previewModel = remember(image.url, image.referer) {
-                    val prefs = io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.currentPrefs
+                val currentPrefs = io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.currentPrefs
+                val previewModel = remember(image.url, image.referer, currentPrefs.privateScanEnabled) {
+                    val isPrivate = currentPrefs.privateScanEnabled
                     ImageRequest.Builder(context)
                         .data(image.url)
                         .addHeader("User-Agent", io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.resolveUserAgentForUrl(image.url))
                         .apply {
-                            if (prefs.sendRefererHeader && !image.referer.isNullOrBlank()) {
+                            if (currentPrefs.sendRefererHeader && !image.referer.isNullOrBlank()) {
                                 addHeader("Referer", image.referer)
+                            }
+                            if (isPrivate) {
+                                diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                                networkCachePolicy(coil.request.CachePolicy.ENABLED)
                             }
                         }
                         .size(coil.size.Size.ORIGINAL)

@@ -25,6 +25,7 @@ import io.github.amirgamet1144.imagegrab.domain.model.BatchQueueRecipe
 import io.github.amirgamet1144.imagegrab.domain.model.BatchQueueState
 import io.github.amirgamet1144.imagegrab.domain.model.BuiltInSiteProfiles
 import io.github.amirgamet1144.imagegrab.domain.model.ColorPaletteSeed
+import io.github.amirgamet1144.imagegrab.domain.model.CustomThemeConfig
 import io.github.amirgamet1144.imagegrab.domain.model.DeepScanMode
 import io.github.amirgamet1144.imagegrab.domain.model.DeepScanResultMode
 import io.github.amirgamet1144.imagegrab.domain.model.DiagnosticIssue
@@ -70,7 +71,10 @@ data class GalleryFilterState(
     val formatFilter: ImageFormat? = null,
     val searchQuery: String = "",
     val sortOption: SortOption = SortOption.ORIGINAL,
-    val hideTrackingPixels: Boolean = true
+    val hideTrackingPixels: Boolean = true,
+    val transparentOnly: Boolean = false,
+    val animatedOnly: Boolean = false,
+    val smartDeduplicate: Boolean = false
 )
 
 class MainGrabViewModel(application: Application) : AndroidViewModel(application) {
@@ -108,6 +112,13 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
 
     private val _filterState = MutableStateFlow(GalleryFilterState())
     val filterState: StateFlow<GalleryFilterState> = _filterState.asStateFlow()
+
+    private val _dHashes = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val _isComputingDHashes = MutableStateFlow(false)
+    val isComputingDHashes: StateFlow<Boolean> = _isComputingDHashes.asStateFlow()
+    private val _hiddenDuplicateCount = MutableStateFlow(0)
+    val hiddenDuplicateCount: StateFlow<Int> = _hiddenDuplicateCount.asStateFlow()
+    private var dHashJob: Job? = null
 
     private val _clipboardCandidate = MutableStateFlow<String?>(null)
     val clipboardCandidate: StateFlow<String?> = _clipboardCandidate.asStateFlow()
@@ -275,8 +286,16 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             normalizedCompareUrl(current.activeUrl) == normalizedCompareUrl(normalized)
     }
 
-    val visibleImages: StateFlow<List<ExtractedImage>> = combine(_scanState, _filterState, preferences) { state, filter, prefs ->
-        if (state !is ScanState.Success) return@combine emptyList()
+    val visibleImages: StateFlow<List<ExtractedImage>> = combine(
+        _scanState,
+        _filterState,
+        preferences,
+        _dHashes
+    ) { state, filter, prefs, hashes ->
+        if (state !is ScanState.Success) {
+            _hiddenDuplicateCount.value = 0
+            return@combine emptyList()
+        }
         var list = state.images
         if (filter.hideTrackingPixels) {
             list = list.filterNot { it.isTrackingPixel }
@@ -289,6 +308,23 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         }
         if (filter.formatFilter != null) {
             list = list.filter { it.format == filter.formatFilter }
+        }
+        if (filter.transparentOnly) {
+            list = list.filter { it.isTransparentCandidate }
+        }
+        if (filter.animatedOnly) {
+            list = list.filter { it.isAnimatedCandidate }
+        }
+        if (filter.smartDeduplicate && hashes.isNotEmpty()) {
+            val dedup = io.github.amirgamet1144.imagegrab.data.extraction.ImageHashHelper.deduplicateByDHash(
+                images = list,
+                hashes = hashes,
+                maxDistance = io.github.amirgamet1144.imagegrab.data.extraction.ImageHashHelper.DEFAULT_MAX_HAMMING_DISTANCE
+            )
+            _hiddenDuplicateCount.value = dedup.hiddenCount
+            list = list.filter { it.id in dedup.keptIds }
+        } else {
+            _hiddenDuplicateCount.value = 0
         }
         val q = filter.searchQuery.trim()
         if (q.isNotBlank()) {
@@ -390,7 +426,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsRepo.preferencesFlow.collect { prefs ->
                 HttpClientProvider.currentPrefs = _activeOverrides.value.applyTo(prefs)
-                _filterState.value = _filterState.value.copy(hideTrackingPixels = prefs.hideTrackingPixels)
+                _filterState.update { it.copy(hideTrackingPixels = prefs.hideTrackingPixels) }
             }
         }
     }
@@ -408,14 +444,81 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
     fun updateHtmlInput(value: String) { _htmlInput.value = value }
     fun updateHtmlBaseUrl(value: String) { _htmlBaseUrl.value = value }
     fun setInputMode(mode: InputMode) { _inputMode.value = mode }
-    fun updateSearchQuery(query: String) { _filterState.value = _filterState.value.copy(searchQuery = query) }
-    fun setFormatFilter(format: ImageFormat?) { _filterState.value = _filterState.value.copy(formatFilter = format) }
-    fun setSortOption(sort: SortOption) { _filterState.value = _filterState.value.copy(sortOption = sort) }
+    fun updateSearchQuery(query: String) { _filterState.update { it.copy(searchQuery = query) } }
+    fun setFormatFilter(format: ImageFormat?) { _filterState.update { it.copy(formatFilter = format) } }
+    fun setSortOption(sort: SortOption) { _filterState.update { it.copy(sortOption = sort) } }
 
     fun toggleHideTrackingPixels() {
-        val next = !_filterState.value.hideTrackingPixels
-        _filterState.value = _filterState.value.copy(hideTrackingPixels = next)
+        var next = false
+        _filterState.update { cur ->
+            next = !cur.hideTrackingPixels
+            cur.copy(hideTrackingPixels = next)
+        }
         viewModelScope.launch { prefsRepo.setHideTrackingPixels(next) }
+    }
+
+    fun toggleTransparentFilter() {
+        _filterState.update { cur ->
+            val next = !cur.transparentOnly
+            cur.copy(
+                transparentOnly = next,
+                animatedOnly = if (next) false else cur.animatedOnly
+            )
+        }
+    }
+
+    fun toggleAnimatedFilter() {
+        _filterState.update { cur ->
+            val next = !cur.animatedOnly
+            cur.copy(
+                animatedOnly = next,
+                transparentOnly = if (next) false else cur.transparentOnly
+            )
+        }
+    }
+
+    fun toggleSmartDeduplicate() {
+        var next = false
+        _filterState.update { cur ->
+            next = !cur.smartDeduplicate
+            cur.copy(smartDeduplicate = next)
+        }
+        if (!next) {
+            dHashJob?.cancel()
+            _isComputingDHashes.value = false
+            _hiddenDuplicateCount.value = 0
+            return
+        }
+        val currentSuccess = _scanState.value as? ScanState.Success ?: return
+        val candidates = currentSuccess.images.filter { !it.isTrackingPixel && it.cropRect == null }
+        val existing = _dHashes.value
+        val missing = candidates.filter { it.id !in existing }
+        if (missing.isEmpty()) return
+        dHashJob?.cancel()
+        dHashJob = viewModelScope.launch {
+            _isComputingDHashes.value = true
+            try {
+                val semaphore = kotlinx.coroutines.sync.Semaphore(4)
+                val updated = java.util.concurrent.ConcurrentHashMap<String, Long>(existing)
+                kotlinx.coroutines.coroutineScope {
+                    missing.map { img ->
+                        launch(kotlinx.coroutines.Dispatchers.IO) {
+                            semaphore.acquire()
+                            try {
+                                val h = io.github.amirgamet1144.imagegrab.data.extraction.ImageHashHelper
+                                    .computeDHashForImage(app, img)
+                                if (h != null) updated[img.id] = h
+                            } finally {
+                                semaphore.release()
+                            }
+                        }
+                    }.forEach { it.join() }
+                }
+                _dHashes.value = HashMap(updated)
+            } finally {
+                _isComputingDHashes.value = false
+            }
+        }
     }
 
     fun onClipboardTextChecked(raw: String?) {
@@ -475,8 +578,8 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         val prefs = effectivePreferences()
         syncHttpClient(normalized)
 
-        // Instant open from in-memory LRU cache (last 10 galleries) unless explicit rescan requested
-        if (!forceRefresh && !keepOverrides) {
+        // Instant open from in-memory LRU cache (last 10 galleries) unless explicit rescan or Private Scan
+        if (!forceRefresh && !keepOverrides && !preferences.value.privateScanEnabled) {
             val cached = getCachedGallery(normalized)
             if (cached != null) {
                 scanJob?.cancel()
@@ -485,11 +588,20 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                     "Scan cache HIT host=${DiagnosticLogger.safeHost(normalized)} images=${cached.images.size} galleryLinks=${cached.detectedGalleryLinks}"
                 )
                 _scanState.value = cached
-                _filterState.value = _filterState.value.copy(
-                    formatFilter = null,
-                    searchQuery = "",
-                    sortOption = SortOption.ORIGINAL
-                )
+                dHashJob?.cancel()
+                _dHashes.value = emptyMap()
+                _hiddenDuplicateCount.value = 0
+                _isComputingDHashes.value = false
+                _filterState.update {
+                    it.copy(
+                        formatFilter = null,
+                        searchQuery = "",
+                        sortOption = SortOption.ORIGINAL,
+                        transparentOnly = false,
+                        animatedOnly = false,
+                        smartDeduplicate = false
+                    )
+                }
                 viewModelScope.launch {
                     _isCurrentBookmarked.value = historyRepo.isBookmarked(cached.sourceUrl)
                 }
@@ -917,7 +1029,8 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         pageUrl: String,
         pageTitle: String,
         candidates: List<JsExtractedCandidate>,
-        pageHtml: String? = null
+        pageHtml: String? = null,
+        singlePageOnly: Boolean = false
     ) {
         val jsImages = extractor.fromJsCandidates(candidates, pageUrl, ImageSourceType.MINI_BROWSER)
         markDomainSessionVerified(pageUrl)
@@ -928,7 +1041,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             try {
                 val prefs = effectivePreferences()
                 syncHttpClient(pageUrl)
-                HttpClientProvider.syncWebViewCookiesForUrl(pageUrl, flushFirst = true)
+                HttpClientProvider.syncWebViewCookiesForUrl(pageUrl, flushFirst = !prefs.privateScanEnabled)
                 val includeKws = UrlUtils.parseKeywords(prefs.deepScanIncludeKeywords)
                 val excludeKws = UrlUtils.parseKeywords(prefs.deepScanExcludeKeywords)
 
@@ -948,24 +1061,26 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 val linkedTargetsMap = LinkedHashMap<String, String>()
-                parsedFromHtml?.galleryLinks?.forEach { (subPage, thumb) ->
-                    val clean = subPage.substringBefore('#')
-                    if (clean.isNotBlank()) {
-                        linkedTargetsMap.putIfAbsent(clean, thumb)
+                if (!singlePageOnly) {
+                    parsedFromHtml?.galleryLinks?.forEach { (subPage, thumb) ->
+                        val clean = subPage.substringBefore('#')
+                        if (clean.isNotBlank()) {
+                            linkedTargetsMap.putIfAbsent(clean, thumb)
+                        }
                     }
-                }
-                jsImages.forEach { img ->
-                    val subPage = img.pageUrl?.trim().orEmpty()
-                    if (subPage.isNotBlank() && UrlUtils.isLikelySubPageLink(
-                            href = subPage,
-                            sourceUrl = pageUrl,
-                            sameDomainOnly = prefs.deepScanSameDomainOnly,
-                            includeKeywords = includeKws,
-                            excludeKeywords = excludeKws
-                        )
-                    ) {
-                        val fallbackThumb = if (img.isSpriteTile) "" else img.previewUrl
-                        linkedTargetsMap.putIfAbsent(subPage.substringBefore('#'), fallbackThumb)
+                    jsImages.forEach { img ->
+                        val subPage = img.pageUrl?.trim().orEmpty()
+                        if (subPage.isNotBlank() && UrlUtils.isLikelySubPageLink(
+                                href = subPage,
+                                sourceUrl = pageUrl,
+                                sameDomainOnly = prefs.deepScanSameDomainOnly,
+                                includeKeywords = includeKws,
+                                excludeKeywords = excludeKws
+                            )
+                        ) {
+                            val fallbackThumb = if (img.isSpriteTile) "" else img.previewUrl
+                            linkedTargetsMap.putIfAbsent(subPage.substringBefore('#'), fallbackThumb)
+                        }
                     }
                 }
                 var linkedTargets = linkedTargetsMap.entries.map { it.key to it.value }
@@ -974,8 +1089,8 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                 var stoppedAtMaxPages = false
                 var scannedIndexPages = 0
 
-                val paginationUrls = parsedFromHtml?.paginationUrls.orEmpty()
-                if (prefs.deepScanEnabled && prefs.deepScanAllPages && paginationUrls.isNotEmpty() && prefs.deepScanMaxPages > 1) {
+                val paginationUrls = if (singlePageOnly) emptyList() else parsedFromHtml?.paginationUrls.orEmpty()
+                if (!singlePageOnly && prefs.deepScanEnabled && prefs.deepScanAllPages && paginationUrls.isNotEmpty() && prefs.deepScanMaxPages > 1) {
                     val firstParsedSeed = io.github.amirgamet1144.imagegrab.data.extraction.PageParseResult(
                         pageTitle = resolvedTitle,
                         images = workingImages,
@@ -1010,7 +1125,7 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
                 scannedGalleryKeys.clear()
                 val basePageImages = workingImages
 
-                if (prefs.deepScanEnabled && linkedTargets.isNotEmpty()) {
+                if (!singlePageOnly && prefs.deepScanEnabled && linkedTargets.isNotEmpty()) {
                     val targetSlice = if (prefs.deepScanUnlimited) linkedTargets else linkedTargets.take(prefs.deepScanLimit.coerceIn(5, 500))
                     val totalTargets = targetSlice.size
                     val streamLock = Any()
@@ -1186,17 +1301,29 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
             pausedScannedCount = pausedScannedCount
         )
         _scanState.value = successState
-        putCachedGallery(successState)
-        _filterState.value = _filterState.value.copy(
-            formatFilter = null,
-            searchQuery = "",
-            sortOption = SortOption.ORIGINAL
-        )
+        val isPrivate = preferences.value.privateScanEnabled
+        if (!isPrivate) {
+            putCachedGallery(successState)
+        }
+        dHashJob?.cancel()
+        _dHashes.value = emptyMap()
+        _hiddenDuplicateCount.value = 0
+        _isComputingDHashes.value = false
+        _filterState.update {
+            it.copy(
+                formatFilter = null,
+                searchQuery = "",
+                sortOption = SortOption.ORIGINAL,
+                transparentOnly = false,
+                animatedOnly = false,
+                smartDeduplicate = false
+            )
+        }
 
-        val isBookmark = historyRepo.isBookmarked(sourceUrl)
+        val isBookmark = if (isPrivate) false else historyRepo.isBookmarked(sourceUrl)
         _isCurrentBookmarked.value = isBookmark
 
-        if (sourceUrl.startsWith("http", ignoreCase = true) && images.isNotEmpty()) {
+        if (!isPrivate && sourceUrl.startsWith("http", ignoreCase = true) && images.isNotEmpty()) {
             val domain = UrlUtils.extractDomain(sourceUrl)
             val thumb = images.firstOrNull { !it.isTrackingPixel && !it.isSpriteTile }?.previewUrl
                 ?: images.firstOrNull { !it.isTrackingPixel }?.previewUrl
@@ -1854,8 +1981,16 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
     // Visual & Language setters
     fun setVisualStyle(style: VisualStyle) = viewModelScope.launch { prefsRepo.setVisualStyle(style) }
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+    fun setOledTrueBlack(enabled: Boolean) = viewModelScope.launch { prefsRepo.setOledTrueBlack(enabled) }
+    fun setPrivateScanEnabled(enabled: Boolean) {
+        val current = HttpClientProvider.currentPrefs
+        HttpClientProvider.currentPrefs = current.copy(privateScanEnabled = enabled)
+        viewModelScope.launch { prefsRepo.setPrivateScanEnabled(enabled) }
+    }
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { prefsRepo.setDynamicColor(enabled) }
     fun setColorPalette(palette: ColorPaletteSeed) = viewModelScope.launch { prefsRepo.setColorPalette(palette) }
+    fun setCustomTheme(config: CustomThemeConfig) = viewModelScope.launch { prefsRepo.setCustomTheme(config) }
+    fun resetCustomTheme() = viewModelScope.launch { prefsRepo.resetCustomTheme() }
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
             prefsRepo.setLanguage(language)
@@ -1863,8 +1998,52 @@ class MainGrabViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun applySmartAutoPreset() = viewModelScope.launch {
+        prefsRepo.setDeepScanMode(DeepScanMode.AUTO_DETECT)
+        prefsRepo.setResolveOriginals(true)
+        prefsRepo.setAutoJsFallback(true)
+    }
+
+    fun applyFastScanPreset() = viewModelScope.launch {
+        prefsRepo.setDeepScanMode(DeepScanMode.OFF)
+        prefsRepo.setResolveOriginals(true)
+        prefsRepo.setAutoJsFallback(false)
+    }
+
+    fun applyDeepMaxPreset() = viewModelScope.launch {
+        prefsRepo.setDeepScanMode(DeepScanMode.ALWAYS_ON)
+        prefsRepo.setResolveOriginals(true)
+        prefsRepo.setAutoJsFallback(true)
+    }
+
+    /**
+     * Clears non-bookmarked history, in-memory gallery cache, Coil memory/disk cache,
+     * and WebView/OkHttp cookies while preserving Bookmarks.
+     */
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    fun clearHistoryCacheAndCookies(context: Context, onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            historyRepo.clearHistory()
+            synchronized(galleryCacheLock) { galleryResultCache.clear() }
+            runCatching {
+                val loader = coil.Coil.imageLoader(context)
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
+            }
+            runCatching { HttpClientProvider.clearCookies() }
+            runCatching {
+                android.webkit.CookieManager.getInstance().apply {
+                    removeAllCookies(null)
+                    flush()
+                }
+            }
+            onComplete()
+        }
+    }
+
     // Smart Site Profiles & Naming & Updater setters
     fun setFileNamingTemplate(template: FileNamingTemplate) = viewModelScope.launch { prefsRepo.setFileNamingTemplate(template) }
+    fun setCustomFileNamePattern(pattern: String) = viewModelScope.launch { prefsRepo.setCustomFileNamePattern(pattern) }
     fun setZeroPadWidth(width: ZeroPadWidth) = viewModelScope.launch { prefsRepo.setZeroPadWidth(width) }
     fun setGithubRepoSlug(slug: String) = viewModelScope.launch { prefsRepo.setGithubRepoSlug(slug) }
     fun setVerboseDebugLogging(enabled: Boolean) {

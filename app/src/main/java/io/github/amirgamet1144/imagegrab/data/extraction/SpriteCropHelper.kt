@@ -67,21 +67,26 @@ object SpriteCropHelper {
         forceHttp1Close: Boolean = retryNonce > 0 || io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.forceHttp1SafeMode
     ): ImageRequest {
         val prefs = io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.currentPrefs
-        val readCachePolicy = if (bypassCache) {
+        val isPrivate = prefs.privateScanEnabled
+        val readCachePolicy = if (bypassCache || isPrivate) {
             coil.request.CachePolicy.DISABLED
         } else {
             coil.request.CachePolicy.ENABLED
         }
-        val writeCachePolicy = coil.request.CachePolicy.ENABLED
+        val diskPolicy = if (bypassCache || isPrivate) {
+            coil.request.CachePolicy.DISABLED
+        } else {
+            coil.request.CachePolicy.ENABLED
+        }
 
         val builder = ImageRequest.Builder(context)
             .data(imageUrl)
-            .crossfade(true)
+            .crossfade(140)
             .addHeader("User-Agent", io.github.amirgamet1144.imagegrab.data.network.HttpClientProvider.resolveUserAgentForUrl(imageUrl))
             .addHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
             .addHeader("Accept-Language", "en-US,en;q=0.9")
             .memoryCachePolicy(if (bypassCache) coil.request.CachePolicy.DISABLED else coil.request.CachePolicy.ENABLED)
-            .diskCachePolicy(if (bypassCache) coil.request.CachePolicy.DISABLED else writeCachePolicy)
+            .diskCachePolicy(diskPolicy)
 
         if (retryNonce > 0) {
             builder.setParameter("retry_nonce", retryNonce, memoryCacheKey = "retry_$retryNonce")
@@ -107,12 +112,15 @@ object SpriteCropHelper {
             builder.allowHardware(false)
             builder.transformations(SpriteCropTransformation(cropRect))
         } else if (isThumbnail) {
-            // Downsample non-cropped gallery thumbnails safely to prevent OOM and GPU texture spikes
-            builder.size(640, 640)
+            // Downsample non-cropped gallery thumbnails to 360x360 for silky 60/120fps scrolling on 200+ item grids
+            builder.size(THUMBNAIL_MAX_PX, THUMBNAIL_MAX_PX)
             builder.precision(coil.size.Precision.INEXACT)
+            builder.allowRgb565(true)
         }
         return builder.build()
     }
+
+    const val THUMBNAIL_MAX_PX = 360
 
     /**
      * Converts a Coil/OkHttp throwable into a concise diagnostic label (e.g. HTTP 403, Timeout, SSL, Decode).
@@ -131,7 +139,11 @@ object SpriteCropHelper {
             throwable is javax.net.ssl.SSLException || msg.contains("SSL", true) || msg.contains("cert", true) -> "SSL"
             throwable is java.net.UnknownHostException -> "DNS"
             throwable is java.net.ConnectException -> "Connect"
-            msg.contains("decode", true) || msg.contains("bitmap", true) -> "Decode"
+            msg.contains("svg", true) -> "SVG"
+            msg.contains("html", true) -> "HTML page"
+            msg.contains("not an image", true) -> "Not an image"
+            msg.contains("unsupported", true) -> "Unsupported"
+            msg.contains("decode", true) || msg.contains("bitmap", true) -> "Unsupported"
             msg.contains("403") -> "HTTP 403"
             msg.contains("404") -> "HTTP 404"
             msg.contains("429") -> "HTTP 429"

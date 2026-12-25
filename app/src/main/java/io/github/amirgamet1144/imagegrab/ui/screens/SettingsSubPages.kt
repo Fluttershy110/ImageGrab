@@ -6,10 +6,15 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -27,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +44,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
@@ -46,9 +53,14 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -113,6 +125,7 @@ import io.github.amirgamet1144.imagegrab.domain.model.ColorPaletteSeed
 import io.github.amirgamet1144.imagegrab.domain.model.ThemeMode
 import io.github.amirgamet1144.imagegrab.domain.model.VisualStyle
 import io.github.amirgamet1144.imagegrab.ui.MainGrabViewModel
+import io.github.amirgamet1144.imagegrab.ui.components.CustomThemeStudioSection
 import io.github.amirgamet1144.imagegrab.ui.components.SegmentedTabItem
 import io.github.amirgamet1144.imagegrab.ui.components.SettingToggleRow
 import io.github.amirgamet1144.imagegrab.ui.components.StyledCard
@@ -141,83 +154,412 @@ fun LookAndFeelSubPage(
     var showThemeModeDialog by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Live Preview Card of a sample gallery download card
+        // Live Layout Preview Card (visibly reflects card, button & bottom bar structure for each mode)
         StyledCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = stringResource(R.string.look_preview_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Surface(
-                    shape = RoundedCornerShape(tokens.imageCardCorner),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = if (tokens.showHairlineBorder) {
-                        BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outlineVariant)
-                    } else null,
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Image,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
+                    Text(
+                        text = stringResource(R.string.look_preview_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = when (preferences.visualStyle) {
+                            VisualStyle.IOS_GLASS -> stringResource(R.string.style_ios_glass)
+                            VisualStyle.ULTRA_MINIMALIST -> stringResource(R.string.style_ultra_minimal)
+                            VisualStyle.CLASSIC -> stringResource(R.string.style_classic)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // Mini phone frame showing actual structural layout + live custom theme tweaks
+                val previewCorner = if (preferences.customTheme.enabled && preferences.customTheme.cornerRadiusOverrideDp != null) {
+                    tokens.cardCorner
+                } else when (preferences.visualStyle) {
+                    VisualStyle.IOS_GLASS -> 22.dp
+                    VisualStyle.ULTRA_MINIMALIST -> 10.dp
+                    VisualStyle.CLASSIC -> 18.dp
+                }
+                val previewButtonCorner = if (preferences.customTheme.enabled && preferences.customTheme.cornerRadiusOverrideDp != null) {
+                    tokens.buttonCorner
+                } else when (preferences.visualStyle) {
+                    VisualStyle.IOS_GLASS -> 999.dp
+                    VisualStyle.ULTRA_MINIMALIST -> 6.dp
+                    VisualStyle.CLASSIC -> 999.dp
+                }
+                val previewBorder = if (tokens.showHairlineBorder) {
+                    BorderStroke(
+                        tokens.borderWidth.coerceAtLeast(0.6.dp),
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = tokens.borderAlpha.coerceIn(0.35f, 0.9f))
+                    )
+                } else null
+                Surface(
+                    shape = RoundedCornerShape(previewCorner),
+                    color = MaterialTheme.colorScheme.background,
+                    border = previewBorder,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("live_layout_preview_frame")
+                ) {
+                    AnimatedContent(
+                        targetState = preferences.visualStyle,
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        label = "live_layout_preview_anim"
+                    ) { previewStyle ->
                         Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = stringResource(R.string.look_preview_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = stringResource(R.string.look_preview_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            LinearProgressIndicator(
-                                progress = { 0.68f },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(CircleShape)
-                            )
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            when (previewStyle) {
+                                VisualStyle.IOS_GLASS -> {
+                                    // Top Dynamic Island mini pill (hairline border keeps visibility in OLED black)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (tokens.isDark && tokens.oledTrueBlack) Color(0xFF121314) else Color(0xFF121C20),
+                                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (tokens.isDark) MaterialTheme.colorScheme.primary
+                                                            else MaterialTheme.colorScheme.inversePrimary
+                                                        )
+                                                )
+                                                Text(
+                                                    text = "24 / 80",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Frosted URL capsule card + CTA
+                                    Surface(
+                                        shape = RoundedCornerShape((previewCorner - 4.dp).coerceAtLeast(6.dp)),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = tokens.glassSurfaceAlpha),
+                                        border = if (tokens.showHairlineBorder) {
+                                            BorderStroke(
+                                                tokens.borderWidth,
+                                                if (tokens.isDark) Color.White.copy(alpha = (tokens.borderAlpha * 0.4f).coerceAtMost(0.65f))
+                                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = tokens.borderAlpha)
+                                            )
+                                        } else null,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(26.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f))
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(previewButtonCorner),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(width = 48.dp, height = 26.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Download,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Compact Scan mode: Smart Auto › pill
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f),
+                                        border = BorderStroke(
+                                            0.75.dp,
+                                            if (tokens.isDark) Color.White.copy(alpha = 0.12f)
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.scan_mode_pill_label, stringResource(R.string.scan_preset_smart_auto)),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+
+                                    // Detached floating capsule bottom nav bar
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (tokens.isDark) {
+                                                if (tokens.oledTrueBlack) Color(0xF2101112) else Color(0xEE151E22)
+                                            } else Color(0xF2FFFFFF),
+                                            border = BorderStroke(
+                                                0.75.dp,
+                                                if (tokens.isDark) Color.White.copy(alpha = 0.16f)
+                                                else Color.Black.copy(alpha = 0.09f)
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.primaryContainer
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.ImageSearch,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).size(15.dp)
+                                                    )
+                                                }
+                                                Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                                                Icon(Icons.Rounded.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VisualStyle.ULTRA_MINIMALIST -> {
+                                    Spacer(Modifier.height(4.dp))
+                                    // Stripped flat URL input & crisp rectangular button (no outer card)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(28.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .border(0.6.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(previewButtonCorner),
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.size(width = 44.dp, height = 28.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Download,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.background,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(
+                                        thickness = 0.6.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    )
+                                    // Borderless distraction-free gallery strip preview
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        repeat(3) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Image,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    // Flat hairline bottom bar with active dot
+                                    Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                                        HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 9.dp),
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Icon(Icons.Rounded.ImageSearch, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(15.dp))
+                                                Box(Modifier.size(width = 12.dp, height = 2.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                                            }
+                                            Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
+                                            Icon(Icons.Rounded.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+
+                                VisualStyle.CLASSIC -> {
+                                    Spacer(Modifier.height(4.dp))
+                                    // Rounded M3 card with header + progress
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.look_preview_title),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(22.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Download,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            // 3 inline extraction switch rows preview (Classic signature layout)
+                                            repeat(3) { idx ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(if (idx == 0) 0.56f else if (idx == 1) 0.48f else 0.42f)
+                                                            .height(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f))
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(width = 22.dp, height = 12.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (idx < 2) MaterialTheme.colorScheme.primary
+                                                                else MaterialTheme.colorScheme.outlineVariant
+                                                            )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // Docked full-width M3 NavigationBar
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.secondaryContainer
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ImageSearch,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp).size(15.dp)
+                                                )
+                                            }
+                                            Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                                            Icon(Icons.Rounded.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -225,7 +567,7 @@ fun LookAndFeelSubPage(
             }
         }
 
-        // Visual Style card
+        // Visual Layout Mode selector card
         StyledCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
@@ -240,14 +582,24 @@ fun LookAndFeelSubPage(
                 )
                 TonalSegmentedTabs(
                     items = listOf(
-                        SegmentedTabItem(stringResource(R.string.style_expressive)),
-                        SegmentedTabItem(stringResource(R.string.style_minimalist)),
-                        SegmentedTabItem(stringResource(R.string.style_oled))
+                        SegmentedTabItem(stringResource(R.string.style_ios_glass)),
+                        SegmentedTabItem(stringResource(R.string.style_ultra_minimal)),
+                        SegmentedTabItem(stringResource(R.string.style_classic))
                     ),
                     selectedIndex = VisualStyle.entries.indexOf(preferences.visualStyle).coerceAtLeast(0),
                     onSelect = { idx ->
-                        viewModel.setVisualStyle(VisualStyle.entries.getOrElse(idx) { VisualStyle.EXPRESSIVE })
-                    }
+                        viewModel.setVisualStyle(VisualStyle.entries.getOrElse(idx) { VisualStyle.IOS_GLASS })
+                    },
+                    modifier = Modifier.testTag("visual_style_selector")
+                )
+                Text(
+                    text = when (preferences.visualStyle) {
+                        VisualStyle.IOS_GLASS -> stringResource(R.string.style_ios_glass_desc)
+                        VisualStyle.ULTRA_MINIMALIST -> stringResource(R.string.style_ultra_minimal_desc)
+                        VisualStyle.CLASSIC -> stringResource(R.string.style_classic_desc)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -274,11 +626,11 @@ fun LookAndFeelSubPage(
                     )
                 }
 
-                val pages = remember { CuratedPalettePreviews.chunked(3) }
+                val pages = remember { CuratedPalettePreviews.chunked(4) }
                 val safePageCount = pages.size.coerceAtLeast(1)
                 val initialPage = CuratedPalettePreviews
                     .indexOfFirst { it.seed == preferences.colorPalette }
-                    .let { if (it >= 0) (it / 3).coerceIn(0, safePageCount - 1) else 0 }
+                    .let { if (it >= 0) (it / 4).coerceIn(0, safePageCount - 1) else 0 }
                 val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { safePageCount })
 
                 HorizontalPager(
@@ -309,7 +661,9 @@ fun LookAndFeelSubPage(
                                     }
                                     viewModel.setColorPalette(preview.seed)
                                 },
-                                modifier = Modifier.scale(scale)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .scale(scale)
                             )
                         }
                     }
@@ -340,64 +694,106 @@ fun LookAndFeelSubPage(
             }
         }
 
-        // Split-row Dark Theme Control (left opens dialog, vertical divider, right quick switch)
-        val isDarkActive = preferences.visualStyle == VisualStyle.OLED_BLACK || preferences.themeMode == ThemeMode.DARK
+        // Custom Theme Studio (expandable)
+        val themeContext = LocalContext.current
+        val resetToast = stringResource(R.string.custom_theme_reset_toast)
+        CustomThemeStudioSection(
+            customTheme = preferences.customTheme,
+            onUpdate = viewModel::setCustomTheme,
+            onResetAll = {
+                viewModel.resetCustomTheme()
+                Toast.makeText(themeContext, resetToast, Toast.LENGTH_SHORT).show()
+            }
+        )
+
+        // Split-row Dark Theme Control + Independent OLED True Black toggle
+        val isDarkActive = preferences.themeMode == ThemeMode.DARK
         StyledCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .clickable(enabled = preferences.visualStyle != VisualStyle.OLED_BLACK) {
-                            showThemeModeDialog = true
-                        }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DarkMode,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Column {
-                        Text(
-                            text = stringResource(R.string.dark_theme_split_title),
-                            style = MaterialTheme.typography.titleSmall
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { showThemeModeDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DarkMode,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
                         )
-                        Text(
-                            text = when {
-                                preferences.visualStyle == VisualStyle.OLED_BLACK -> stringResource(R.string.style_oled)
-                                preferences.themeMode == ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
-                                preferences.themeMode == ThemeMode.DARK -> stringResource(R.string.theme_dark)
-                                else -> stringResource(R.string.theme_light)
+                        Column {
+                            Text(
+                                text = stringResource(R.string.dark_theme_split_title),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = when (preferences.themeMode) {
+                                    ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
+                                    ThemeMode.DARK -> stringResource(R.string.theme_dark)
+                                    ThemeMode.LIGHT -> stringResource(R.string.theme_light)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    VerticalDivider(
+                        modifier = Modifier.height(34.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    Box(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Switch(
+                            checked = isDarkActive,
+                            onCheckedChange = { checked ->
+                                viewModel.setThemeMode(if (checked) ThemeMode.DARK else ThemeMode.LIGHT)
                             },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            modifier = Modifier.testTag("dark_theme_split_switch")
                         )
                     }
                 }
-                VerticalDivider(
-                    modifier = Modifier.height(34.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 Box(
-                    modifier = Modifier.padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("oled_true_black_toggle")
                 ) {
-                    Switch(
-                        checked = isDarkActive,
-                        enabled = preferences.visualStyle != VisualStyle.OLED_BLACK,
-                        onCheckedChange = { checked ->
-                            viewModel.setThemeMode(if (checked) ThemeMode.DARK else ThemeMode.LIGHT)
-                        },
-                        modifier = Modifier.testTag("dark_theme_split_switch")
+                    SettingToggleRow(
+                        title = stringResource(R.string.oled_true_black_title),
+                        subtitle = stringResource(R.string.oled_true_black_desc),
+                        checked = preferences.oledTrueBlack,
+                        onCheckedChange = viewModel::setOledTrueBlack
                     )
                 }
+            }
+        }
+
+        // Privacy-First Private Scan (Incognito) toggle card
+        StyledCard(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("settings_private_scan_toggle")
+            ) {
+                SettingToggleRow(
+                    title = stringResource(R.string.privacy_scan_title),
+                    subtitle = stringResource(R.string.privacy_scan_desc),
+                    checked = preferences.privateScanEnabled,
+                    onCheckedChange = viewModel::setPrivateScanEnabled
+                )
             }
         }
 
@@ -484,20 +880,30 @@ private fun PaletteSwatchCircle(
         ColorPaletteSeed.OCEAN -> R.string.palette_ocean
         ColorPaletteSeed.INDIGO -> R.string.palette_indigo
         ColorPaletteSeed.FOREST -> R.string.palette_forest
+        ColorPaletteSeed.ROSE -> R.string.palette_rose
+        ColorPaletteSeed.CRIMSON -> R.string.palette_crimson
         ColorPaletteSeed.CORAL -> R.string.palette_coral
         ColorPaletteSeed.AMBER -> R.string.palette_amber
+        ColorPaletteSeed.GOLD -> R.string.palette_gold
+        ColorPaletteSeed.EMERALD -> R.string.palette_emerald
+        ColorPaletteSeed.SAGE -> R.string.palette_sage
+        ColorPaletteSeed.MINT -> R.string.palette_mint
+        ColorPaletteSeed.CYAN -> R.string.palette_cyan
+        ColorPaletteSeed.VIOLET -> R.string.palette_violet
+        ColorPaletteSeed.LAVENDER -> R.string.palette_lavender
+        ColorPaletteSeed.SLATE -> R.string.palette_slate
     }
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(52.dp)
                 .clip(CircleShape)
                 .then(
                     if (selected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
@@ -506,7 +912,7 @@ private fun PaletteSwatchCircle(
                 .padding(4.dp),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(48.dp)) {
+            Canvas(modifier = Modifier.size(44.dp)) {
                 val diameter = size.minDimension
                 val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
                 val arcSize = Size(diameter, diameter)
@@ -537,7 +943,8 @@ private fun PaletteSwatchCircle(
             text = stringResource(labelRes),
             style = MaterialTheme.typography.labelSmall,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -550,6 +957,44 @@ fun CookiesManagerSubPage() {
     var cookiesMap by remember { mutableStateOf(HttpClientProvider.getCookiesByDomain()) }
     var importDomain by remember { mutableStateOf("") }
     var importValue by remember { mutableStateOf("") }
+
+    val importNetscapeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val raw = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        }.getOrNull().orEmpty()
+        val result = HttpClientProvider.importNetscapeCookies(raw)
+        if (result.entries.isNotEmpty()) {
+            cookiesMap = HttpClientProvider.getCookiesByDomain()
+            Toast.makeText(
+                context,
+                context.getString(R.string.cookies_netscape_imported_toast, result.entries.size, result.domainsCount),
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            Toast.makeText(context, context.getString(R.string.cookies_import_error_toast), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val exportNetscapeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val content = HttpClientProvider.exportNetscapeCookies()
+        val ok = runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } != null
+        }.getOrDefault(false)
+        Toast.makeText(
+            context,
+            context.getString(if (ok) R.string.cookies_netscape_exported_toast else R.string.cookies_export_failed_toast),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StyledCard(modifier = Modifier.fillMaxWidth()) {
@@ -575,38 +1020,93 @@ fun CookiesManagerSubPage() {
                 OutlinedTextField(
                     value = importValue,
                     onValueChange = { importValue = it },
-                    label = { Text(stringResource(R.string.cookies_header_hint)) },
+                    label = { Text(stringResource(R.string.cookies_header_or_netscape_hint)) },
                     minLines = 2,
-                    maxLines = 4,
+                    maxLines = 5,
                     shape = RoundedCornerShape(tokens.inputCorner),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cookies_import_input")
                 )
+                val looksNetscape = remember(importValue) {
+                    io.github.amirgamet1144.imagegrab.data.network.NetscapeCookieHelper.looksLikeNetscapeFormat(importValue)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { importNetscapeLauncher.launch(arrayOf("text/plain", "*/*")) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cookies_import_file_btn")
+                    ) {
+                        Text(stringResource(R.string.cookies_import_file_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = { exportNetscapeLauncher.launch("cookies.txt") },
+                        enabled = cookiesMap.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cookies_export_file_btn")
+                    ) {
+                        Text(stringResource(R.string.cookies_export_file_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TextButton(
-                        onClick = {
-                            HttpClientProvider.clearCookies()
-                            cookiesMap = HttpClientProvider.getCookiesByDomain()
-                            Toast.makeText(context, context.getString(R.string.cookies_cleared_all_toast), Toast.LENGTH_SHORT).show()
+                    Row {
+                        TextButton(
+                            onClick = {
+                                HttpClientProvider.clearCookies()
+                                cookiesMap = HttpClientProvider.getCookiesByDomain()
+                                Toast.makeText(context, context.getString(R.string.cookies_cleared_all_toast), Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Text(stringResource(R.string.cookies_clear_all))
                         }
-                    ) {
-                        Text(stringResource(R.string.cookies_clear_all))
+                        if (cookiesMap.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(HttpClientProvider.exportNetscapeCookies()))
+                                    Toast.makeText(context, context.getString(R.string.cookies_netscape_copied_toast), Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text(stringResource(R.string.cookies_copy_netscape_btn))
+                            }
+                        }
                     }
                     Button(
                         onClick = {
-                            val ok = HttpClientProvider.importCookieHeaderForDomain(importDomain, importValue)
-                            if (ok) {
-                                importDomain = ""
-                                importValue = ""
-                                cookiesMap = HttpClientProvider.getCookiesByDomain()
-                                Toast.makeText(context, context.getString(R.string.cookies_imported_toast), Toast.LENGTH_SHORT).show()
+                            if (looksNetscape) {
+                                val res = HttpClientProvider.importNetscapeCookies(importValue)
+                                if (res.entries.isNotEmpty()) {
+                                    importDomain = ""
+                                    importValue = ""
+                                    cookiesMap = HttpClientProvider.getCookiesByDomain()
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.cookies_netscape_imported_toast, res.entries.size, res.domainsCount),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    Toast.makeText(context, context.getString(R.string.cookies_import_error_toast), Toast.LENGTH_SHORT).show()
+                                }
                             } else {
-                                Toast.makeText(context, context.getString(R.string.cookies_import_error_toast), Toast.LENGTH_SHORT).show()
+                                val ok = HttpClientProvider.importCookieHeaderForDomain(importDomain, importValue)
+                                if (ok) {
+                                    importDomain = ""
+                                    importValue = ""
+                                    cookiesMap = HttpClientProvider.getCookiesByDomain()
+                                    Toast.makeText(context, context.getString(R.string.cookies_imported_toast), Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, context.getString(R.string.cookies_import_error_toast), Toast.LENGTH_SHORT).show()
+                                }
                             }
                         },
-                        enabled = importDomain.isNotBlank() && importValue.isNotBlank()
+                        enabled = importValue.isNotBlank() && (looksNetscape || importDomain.isNotBlank())
                     ) {
                         Text(stringResource(R.string.cookies_import_btn))
                     }
@@ -827,11 +1327,60 @@ fun TroubleshootingSubPage(
                         }
                         Toast.makeText(context, context.getString(R.string.troubleshoot_cache_cleared_toast), Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.troubleshoot_clear_cache_btn))
+                }
+                var showClearAllPrivacyDialog by remember { mutableStateOf(false) }
+                FilledTonalButton(
+                    onClick = { showClearAllPrivacyDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("troubleshoot_clear_all_privacy_btn")
+                ) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.troubleshoot_clear_all_btn),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (showClearAllPrivacyDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showClearAllPrivacyDialog = false },
+                        title = { Text(stringResource(R.string.troubleshoot_clear_all_btn)) },
+                        text = { Text(stringResource(R.string.troubleshoot_clear_all_confirm_desc)) },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    showClearAllPrivacyDialog = false
+                                    viewModel.clearHistoryCacheAndCookies(context) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.troubleshoot_clear_all_done_toast),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.troubleshoot_clear_all_confirm_action),
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showClearAllPrivacyDialog = false }) {
+                                Text(stringResource(R.string.btn_cancel))
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -947,6 +1496,7 @@ fun TroubleshootingSubPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .fillMaxHeight(0.85f)
+                        .navigationBarsPadding()
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)

@@ -93,9 +93,11 @@ class ImageExtractor {
         referer: String? = null,
         prefs: AppPreferences = HttpClientProvider.currentPrefs
     ): HtmlFetchResult = withContext(Dispatchers.IO) {
+        val matchedRecipe = io.github.amirgamet1144.imagegrab.data.local.SiteRecipeRepository.matchingRecipeForUrl(url)
         val request = HttpClientProvider.buildRequest(
             url = url,
             referer = referer,
+            extraHeaders = matchedRecipe?.headers ?: emptyMap(),
             isDocumentRequest = true
         )
         var lastStatus: Int? = null
@@ -372,6 +374,30 @@ class ImageExtractor {
             )
         }
 
+        // 0. Declarative SiteRecipe custom CSS selector (zero code execution)
+        val activeRecipe = io.github.amirgamet1144.imagegrab.data.local.SiteRecipeRepository.matchingRecipeForUrl(baseUrl)
+        if (activeRecipe != null && activeRecipe.imageSelector.isNotBlank()) {
+            runCatching {
+                doc.select(activeRecipe.imageSelector).forEach { el ->
+                    val preferredAttr = activeRecipe.originalAttr.trim()
+                    val candidateUrl = when {
+                        preferredAttr.isNotBlank() && el.hasAttr(preferredAttr) -> el.attr(preferredAttr)
+                        el.hasAttr("data-original") -> el.attr("data-original")
+                        el.hasAttr("data-src") -> el.attr("data-src")
+                        el.hasAttr("href") && UrlUtils.isDirectImageUrl(resolve(el.attr("href"))) -> el.attr("href")
+                        else -> el.attr("src")
+                    }
+                    if (candidateUrl.isNotBlank()) {
+                        addImage(
+                            rawUrl = candidateUrl,
+                            source = ImageSourceType.RESOLVED_ORIGINAL,
+                            alt = el.attr("alt").ifBlank { title }
+                        )
+                    }
+                }
+            }
+        }
+
         if (prefs.standardHtmlEnabled) {
             // 1. Open Graph & Twitter meta images
             val metaSelectors = listOf(
@@ -607,6 +633,19 @@ class ImageExtractor {
                 !domain.equals(baseDomain, ignoreCase = true) && !domain.endsWith(".$baseDomain", ignoreCase = true)
             ) return null
             return clean
+        }
+
+        // 0. Declarative SiteRecipe nextPageSelector
+        val recipe = io.github.amirgamet1144.imagegrab.data.local.SiteRecipeRepository.matchingRecipeForUrl(baseUrl)
+        if (recipe != null && recipe.nextPageSelector.isNotBlank()) {
+            runCatching {
+                doc.select(recipe.nextPageSelector).forEach { el ->
+                    val href = el.attr("href").ifBlank { el.attr("data-next-page") }
+                    resolveAndAccept(href)?.let { url ->
+                        found.putIfAbsent(UrlUtils.canonicalKey(url), url)
+                    }
+                }
+            }
         }
 
         // 1. Explicit rel="next" and data-next attributes

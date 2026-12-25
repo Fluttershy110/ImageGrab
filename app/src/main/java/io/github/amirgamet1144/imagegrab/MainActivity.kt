@@ -15,12 +15,17 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -29,6 +34,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -59,10 +65,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -87,9 +95,19 @@ import io.github.amirgamet1144.imagegrab.ui.components.DownloadConfigSheet
 import io.github.amirgamet1144.imagegrab.ui.components.DownloadSummaryDialog
 import io.github.amirgamet1144.imagegrab.ui.components.GalleryOverridesSheet
 import androidx.compose.foundation.layout.Column
+import io.github.amirgamet1144.imagegrab.domain.model.VisualStyle
+import io.github.amirgamet1144.imagegrab.ui.components.CapsuleNavItem
+import io.github.amirgamet1144.imagegrab.ui.components.DynamicIslandCapsule
+import io.github.amirgamet1144.imagegrab.ui.components.FloatingCapsuleNavBar
+import io.github.amirgamet1144.imagegrab.data.download.SingleDownloadResult
 import io.github.amirgamet1144.imagegrab.ui.components.MiniBrowserSheet
-import io.github.amirgamet1144.imagegrab.ui.components.MiniLiveStatusBar
+import kotlinx.coroutines.launch
+import io.github.amirgamet1144.imagegrab.ui.components.LocalLiquidGlassState
+import io.github.amirgamet1144.imagegrab.ui.components.NavIconKind
 import io.github.amirgamet1144.imagegrab.ui.components.StripSplitterSheet
+import io.github.amirgamet1144.imagegrab.ui.components.UltraMinimalBottomBar
+import io.github.amirgamet1144.imagegrab.ui.components.liquidGlassBackdrop
+import io.github.amirgamet1144.imagegrab.ui.components.rememberLiquidGlassState
 import io.github.amirgamet1144.imagegrab.ui.screens.FullscreenViewerScreen
 import io.github.amirgamet1144.imagegrab.ui.screens.GalleryScreen
 import io.github.amirgamet1144.imagegrab.ui.screens.HomeScreen
@@ -132,8 +150,10 @@ class MainActivity : ComponentActivity() {
                 ImageGrabTheme(
                     visualStyle = prefs.visualStyle,
                     themeMode = prefs.themeMode,
+                    oledTrueBlack = prefs.oledTrueBlack,
                     dynamicColor = prefs.dynamicColor,
                     colorPalette = prefs.colorPalette,
+                    customTheme = prefs.customTheme,
                     language = prefs.language
                 ) {
                     ImageGrabRoot(
@@ -177,6 +197,8 @@ private fun ImageGrabRoot(
     val scanState by viewModel.scanState.collectAsStateWithLifecycle()
     val visibleImages by viewModel.visibleImages.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val isComputingDHashes by viewModel.isComputingDHashes.collectAsStateWithLifecycle()
+    val hiddenDuplicateCount by viewModel.hiddenDuplicateCount.collectAsStateWithLifecycle()
     val clipboardCandidate by viewModel.clipboardCandidate.collectAsStateWithLifecycle()
     val historyItems by viewModel.historyItems.collectAsStateWithLifecycle()
     val bookmarkedItems by viewModel.bookmarkedItems.collectAsStateWithLifecycle()
@@ -216,6 +238,7 @@ private fun ImageGrabRoot(
     var splitTargetImage by remember { mutableStateOf<ExtractedImage?>(null) }
     var viewerStartIndex by remember { mutableIntStateOf(0) }
     var pendingDownloadConfig by remember { mutableStateOf<DownloadConfig?>(null) }
+    val appScope = rememberCoroutineScope()
 
     fun handleQuickFixDiagnostic(issue: DiagnosticIssue) {
         when (issue.type) {
@@ -315,22 +338,48 @@ private fun ImageGrabRoot(
         )
     }
 
+    val capsuleItems = remember {
+        listOf(
+            CapsuleNavItem(Routes.HOME, R.string.nav_home, Icons.Rounded.ImageSearch, Icons.Rounded.ImageSearch, NavIconKind.EXTRACT),
+            CapsuleNavItem(Routes.HISTORY, R.string.nav_history, Icons.Rounded.History, Icons.Rounded.History, NavIconKind.HISTORY),
+            CapsuleNavItem(Routes.SETTINGS, R.string.nav_settings, Icons.Rounded.Settings, Icons.Rounded.Settings, NavIconKind.SETTINGS)
+        )
+    }
+    val useTopIsland = prefs.visualStyle == VisualStyle.IOS_GLASS
+    val isTopIslandActive = useTopIsland && showTopLevelNav &&
+        (batchQueueState.isRunning || batchQueueState.isPaused || downloadProgress.isRunning || scanState is ScanState.Scanning)
+    val animatedIslandClearance by animateDpAsState(
+        targetValue = if (isTopIslandActive) 62.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+        label = "top_island_clearance"
+    )
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
+        val density = LocalDensity.current
+        val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+        val useFloatingGlassOverlay = showTopLevelNav && !useRail && prefs.visualStyle == VisualStyle.IOS_GLASS
+        val showFloatingDock = useFloatingGlassOverlay && !isImeVisible
+        val navGlassState = rememberLiquidGlassState()
 
         io.github.amirgamet1144.imagegrab.ui.components.RateLimitDialog()
 
         Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .liquidGlassBackdrop(navGlassState, enabled = useFloatingGlassOverlay),
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (showTopLevelNav && !useRail) {
+                if (showTopLevelNav && !useRail && !useFloatingGlassOverlay) {
+                    val isScanning = scanState is ScanState.Scanning
                     Column {
                         io.github.amirgamet1144.imagegrab.ui.components.RateLimitBanner()
-                        MiniLiveStatusBar(
+                        DynamicIslandCapsule(
                             scanState = scanState,
                             downloadProgress = downloadProgress,
                             queueState = batchQueueState,
+                            isTopPosition = false,
                             onOpenGallery = {
                                 navController.navigate(Routes.GALLERY) { launchSingleTop = true }
                             },
@@ -338,33 +387,53 @@ private fun ImageGrabRoot(
                                 navController.navigate(Routes.QUEUE) { launchSingleTop = true }
                             },
                             onToggleQueuePause = viewModel::toggleBatchQueuePause,
-                            onPauseScan = { viewModel.pauseScan() }
+                            onPauseScan = { viewModel.pauseScan() },
+                            onCancelScan = { viewModel.cancelScan() },
+                            onCancelDownload = { viewModel.cancelActiveDownload(context) },
+                            onCancelQueue = viewModel::cancelBatchQueue
                         )
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            tonalElevation = 0.dp
-                        ) {
-                            val isScanning = scanState is ScanState.Scanning
-                            destinations.forEach { dest ->
-                                val selected = currentRoute == dest.route
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = {
-                                        navController.navigate(dest.route) {
+                        when (prefs.visualStyle) {
+                            VisualStyle.ULTRA_MINIMALIST -> {
+                                UltraMinimalBottomBar(
+                                    items = capsuleItems,
+                                    selectedRoute = currentRoute,
+                                    isScanning = isScanning,
+                                    onSelect = { route ->
+                                        navController.navigate(route) {
                                             popUpTo(Routes.HOME) { saveState = true }
                                             launchSingleTop = true
                                             restoreState = true
                                         }
-                                    },
-                                    icon = {
-                                        NavIconWithScanDot(
-                                            icon = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes),
-                                            showPulseDot = isScanning && dest.route == Routes.HOME
-                                        )
-                                    },
-                                    label = { Text(stringResource(dest.labelRes)) }
+                                    }
                                 )
+                            }
+                            VisualStyle.CLASSIC, VisualStyle.IOS_GLASS -> {
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    destinations.forEach { dest ->
+                                        val selected = currentRoute == dest.route
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = {
+                                                navController.navigate(dest.route) {
+                                                    popUpTo(Routes.HOME) { saveState = true }
+                                                    launchSingleTop = true
+                                                    restoreState = true
+                                                }
+                                            },
+                                            icon = {
+                                                NavIconWithScanDot(
+                                                    icon = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = stringResource(dest.labelRes),
+                                                    showPulseDot = isScanning && dest.route == Routes.HOME
+                                                )
+                                            },
+                                            label = { Text(stringResource(dest.labelRes)) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -408,34 +477,78 @@ private fun ImageGrabRoot(
                     modifier = Modifier.weight(1f),
                     enterTransition = {
                         val topLevel = setOf(Routes.HOME, Routes.HISTORY, Routes.SETTINGS)
-                        if (initialState.destination.route in topLevel && targetState.destination.route in topLevel) {
-                            fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 18 }
-                        } else {
-                            slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(220)) + fadeIn(tween(180))
+                        val rtlSign = if (prefs.language.isRtl) -1 else 1
+                        when {
+                            targetState.destination.route == Routes.VIEWER ->
+                                fadeIn(tween(240)) + scaleIn(initialScale = 0.90f, animationSpec = tween(240))
+                            initialState.destination.route in topLevel && targetState.destination.route in topLevel -> {
+                                val fromIdx = tabIndexOf(initialState.destination.route)
+                                val toIdx = tabIndexOf(targetState.destination.route)
+                                val dir = if (toIdx >= fromIdx) rtlSign else -rtlSign
+                                fadeIn(tween(250)) +
+                                    slideInHorizontally(tween(250)) { dir * (it / 12) } +
+                                    scaleIn(initialScale = 0.97f, animationSpec = tween(250))
+                            }
+                            else ->
+                                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(250)) +
+                                    fadeIn(tween(200))
                         }
                     },
                     exitTransition = {
                         val topLevel = setOf(Routes.HOME, Routes.HISTORY, Routes.SETTINGS)
-                        if (initialState.destination.route in topLevel && targetState.destination.route in topLevel) {
-                            fadeOut(tween(160)) + slideOutHorizontally(tween(160)) { -it / 24 }
-                        } else {
-                            slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(200)) + fadeOut(tween(160))
+                        val rtlSign = if (prefs.language.isRtl) -1 else 1
+                        when {
+                            targetState.destination.route == Routes.VIEWER ->
+                                fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180))
+                            initialState.destination.route in topLevel && targetState.destination.route in topLevel -> {
+                                val fromIdx = tabIndexOf(initialState.destination.route)
+                                val toIdx = tabIndexOf(targetState.destination.route)
+                                val dir = if (toIdx >= fromIdx) -rtlSign else rtlSign
+                                fadeOut(tween(190)) +
+                                    slideOutHorizontally(tween(190)) { dir * (it / 14) } +
+                                    scaleOut(targetScale = 0.97f, animationSpec = tween(190))
+                            }
+                            else ->
+                                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(220)) +
+                                    fadeOut(tween(180))
                         }
                     },
                     popEnterTransition = {
                         val topLevel = setOf(Routes.HOME, Routes.HISTORY, Routes.SETTINGS)
-                        if (initialState.destination.route in topLevel && targetState.destination.route in topLevel) {
-                            fadeIn(tween(220)) + slideInHorizontally(tween(220)) { -it / 18 }
-                        } else {
-                            slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(220)) + fadeIn(tween(180))
+                        val rtlSign = if (prefs.language.isRtl) -1 else 1
+                        when {
+                            initialState.destination.route == Routes.VIEWER ->
+                                fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220))
+                            initialState.destination.route in topLevel && targetState.destination.route in topLevel -> {
+                                val fromIdx = tabIndexOf(initialState.destination.route)
+                                val toIdx = tabIndexOf(targetState.destination.route)
+                                val dir = if (toIdx >= fromIdx) rtlSign else -rtlSign
+                                fadeIn(tween(240)) +
+                                    slideInHorizontally(tween(240)) { dir * (it / 12) } +
+                                    scaleIn(initialScale = 0.97f, animationSpec = tween(240))
+                            }
+                            else ->
+                                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(240)) +
+                                    fadeIn(tween(200))
                         }
                     },
                     popExitTransition = {
                         val topLevel = setOf(Routes.HOME, Routes.HISTORY, Routes.SETTINGS)
-                        if (initialState.destination.route in topLevel && targetState.destination.route in topLevel) {
-                            fadeOut(tween(160)) + slideOutHorizontally(tween(160)) { it / 24 }
-                        } else {
-                            slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(200)) + fadeOut(tween(160))
+                        val rtlSign = if (prefs.language.isRtl) -1 else 1
+                        when {
+                            initialState.destination.route == Routes.VIEWER ->
+                                fadeOut(tween(200)) + scaleOut(targetScale = 0.88f, animationSpec = tween(200))
+                            initialState.destination.route in topLevel && targetState.destination.route in topLevel -> {
+                                val fromIdx = tabIndexOf(initialState.destination.route)
+                                val toIdx = tabIndexOf(targetState.destination.route)
+                                val dir = if (toIdx >= fromIdx) -rtlSign else rtlSign
+                                fadeOut(tween(180)) +
+                                    slideOutHorizontally(tween(180)) { dir * (it / 14) } +
+                                    scaleOut(targetScale = 0.97f, animationSpec = tween(180))
+                            }
+                            else ->
+                                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(220)) +
+                                    fadeOut(tween(180))
                         }
                     }
                 ) {
@@ -473,6 +586,10 @@ private fun ImageGrabRoot(
                             onToggleDeepScan = viewModel::setDeepScanEnabled,
                             onToggleResolveOriginals = viewModel::setResolveOriginals,
                             onToggleAutoJs = viewModel::setAutoJsFallback,
+                            onTogglePrivateScan = viewModel::setPrivateScanEnabled,
+                            onApplySmartAuto = viewModel::applySmartAutoPreset,
+                            onApplyFastPreset = viewModel::applyFastScanPreset,
+                            onApplyDeepMaxPreset = viewModel::applyDeepMaxPreset,
                             onAcceptClipboard = {
                                 viewModel.acceptClipboardCandidate()
                                 navController.navigate(Routes.GALLERY) { launchSingleTop = true }
@@ -524,7 +641,12 @@ private fun ImageGrabRoot(
                             onOpenNetworkProxySettings = {
                                 jumpToSetting(DiagnosticSettingKeys.NET_PROXY)
                             },
-                            contentPadding = innerPadding
+                            contentPadding = if (useFloatingGlassOverlay) {
+                                androidx.compose.foundation.layout.PaddingValues(
+                                    top = innerPadding.calculateTopPadding() + animatedIslandClearance,
+                                    bottom = innerPadding.calculateBottomPadding() + 114.dp
+                                )
+                            } else innerPadding
                         )
                     }
 
@@ -540,7 +662,12 @@ private fun ImageGrabRoot(
                             onToggleBookmark = viewModel::toggleHistoryBookmark,
                             onDelete = viewModel::deleteHistoryEntry,
                             onClearAll = viewModel::clearHistory,
-                            contentPadding = innerPadding
+                            contentPadding = if (useFloatingGlassOverlay) {
+                                androidx.compose.foundation.layout.PaddingValues(
+                                    top = innerPadding.calculateTopPadding() + animatedIslandClearance,
+                                    bottom = innerPadding.calculateBottomPadding() + 114.dp
+                                )
+                            } else innerPadding
                         )
                     }
 
@@ -548,7 +675,12 @@ private fun ImageGrabRoot(
                         SettingsScreen(
                             preferences = prefs,
                             viewModel = viewModel,
-                            contentPadding = innerPadding,
+                            contentPadding = if (useFloatingGlassOverlay) {
+                                androidx.compose.foundation.layout.PaddingValues(
+                                    top = innerPadding.calculateTopPadding() + animatedIslandClearance,
+                                    bottom = innerPadding.calculateBottomPadding() + 120.dp
+                                )
+                            } else innerPadding,
                             highlightSettingKey = pendingHighlightSettingKey,
                             onHighlightConsumed = { pendingHighlightSettingKey = null }
                         )
@@ -637,7 +769,13 @@ private fun ImageGrabRoot(
                                 viewModel.retryFailedDownloads(context)
                             },
                             suggestMiniBrowser = suggestMiniBrowserGallery,
-                            onDismissMiniBrowserTip = { viewModel.dismissMiniBrowserTip(galleryTargetUrl) }
+                            onDismissMiniBrowserTip = { viewModel.dismissMiniBrowserTip(galleryTargetUrl) },
+                            isPrivateMode = prefs.privateScanEnabled,
+                            onToggleTransparentFilter = viewModel::toggleTransparentFilter,
+                            onToggleAnimatedFilter = viewModel::toggleAnimatedFilter,
+                            onToggleSmartDeduplicate = viewModel::toggleSmartDeduplicate,
+                            isComputingDHashes = isComputingDHashes,
+                            hiddenDuplicateCount = hiddenDuplicateCount
                         )
                     }
 
@@ -663,6 +801,7 @@ private fun ImageGrabRoot(
                             initialIndex = viewerStartIndex,
                             onClose = { navController.popBackStack() },
                             onSplitImage = { img -> splitTargetImage = img },
+                            onToggleSelection = viewModel::toggleImageSelection,
                             onDownloadSingle = { image, useOriginal ->
                                 viewModel.downloadSingleImage(image, useOriginal)
                             }
@@ -671,16 +810,100 @@ private fun ImageGrabRoot(
                 }
             }
         }
+
+        // Top-positioned Dynamic Island floating capsule in iOS Glass mode (real Liquid Glass blur)
+        if (useTopIsland && showTopLevelNav) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalLiquidGlassState provides navGlassState) {
+                DynamicIslandCapsule(
+                    scanState = scanState,
+                    downloadProgress = downloadProgress,
+                    queueState = batchQueueState,
+                    isTopPosition = true,
+                    onOpenGallery = {
+                        navController.navigate(Routes.GALLERY) { launchSingleTop = true }
+                    },
+                    onOpenQueue = {
+                        navController.navigate(Routes.QUEUE) { launchSingleTop = true }
+                    },
+                    onToggleQueuePause = viewModel::toggleBatchQueuePause,
+                    onPauseScan = { viewModel.pauseScan() },
+                    onCancelScan = { viewModel.cancelScan() },
+                    onCancelDownload = { viewModel.cancelActiveDownload(context) },
+                    onCancelQueue = viewModel::cancelBatchQueue,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            }
+        }
+
+        // Detached floating capsule bottom bar in iOS Glass mode (content blurs smoothly underneath; hides while typing)
+        if (showFloatingDock) {
+            val isScanning = scanState is ScanState.Scanning
+            androidx.compose.runtime.CompositionLocalProvider(LocalLiquidGlassState provides navGlassState) {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) {
+                    io.github.amirgamet1144.imagegrab.ui.components.RateLimitBanner()
+                    FloatingCapsuleNavBar(
+                        items = capsuleItems,
+                        selectedRoute = currentRoute,
+                        isScanning = isScanning,
+                        onSelect = { route ->
+                            if (route != currentRoute) {
+                                navController.navigate(route) {
+                                    popUpTo(Routes.HOME) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
     }
 
     if (showMiniBrowser) {
         MiniBrowserSheet(
             initialUrl = urlInput,
-            onGrabImages = { pageUrl, pageTitle, candidates, pageHtml ->
+            isPrivateMode = prefs.privateScanEnabled,
+            onGrabImages = { pageUrl, pageTitle, candidates, pageHtml, singlePageOnly ->
                 showMiniBrowser = false
-                viewModel.ingestFromMiniBrowser(pageUrl, pageTitle, candidates, pageHtml)
+                viewModel.ingestFromMiniBrowser(
+                    pageUrl = pageUrl,
+                    pageTitle = pageTitle,
+                    candidates = candidates,
+                    pageHtml = pageHtml,
+                    singlePageOnly = singlePageOnly
+                )
                 if (currentRoute != Routes.GALLERY) {
                     navController.navigate(Routes.GALLERY) { launchSingleTop = true }
+                }
+            },
+            onSaveImageDirect = { imageUrl, referer ->
+                appScope.launch {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.mini_browser_img_saving),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    val fmt = io.github.amirgamet1144.imagegrab.domain.model.ImageFormat.UNKNOWN
+                    val tempImage = ExtractedImage(
+                        id = "mb_${imageUrl.hashCode()}",
+                        url = imageUrl,
+                        previewUrl = imageUrl,
+                        filename = UrlUtils.deriveFilename(imageUrl, fmt, 0),
+                        referer = referer,
+                        sourceType = io.github.amirgamet1144.imagegrab.domain.model.ImageSourceType.MINI_BROWSER,
+                        orderIndex = 0
+                    )
+                    val res = viewModel.downloadSingleImage(tempImage, useOriginalPreset = true)
+                    val msg = when (res) {
+                        is SingleDownloadResult.Saved -> context.getString(R.string.toast_saved_single, res.displayPath)
+                        is SingleDownloadResult.QueuedDownloadManager -> context.getString(R.string.toast_download_started)
+                        SingleDownloadResult.SkippedDuplicate -> context.getString(R.string.download_summary_skipped)
+                        is SingleDownloadResult.Failed -> context.getString(R.string.mini_browser_img_save_failed)
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
             },
             onDismiss = { showMiniBrowser = false }
@@ -840,4 +1063,12 @@ private fun NavIconWithScanDot(
         }
     }
 }
+
+private fun tabIndexOf(route: String?): Int = when (route) {
+    Routes.HOME -> 0
+    Routes.HISTORY -> 1
+    Routes.SETTINGS -> 2
+    else -> 0
+}
+
 

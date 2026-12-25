@@ -1,10 +1,12 @@
 package io.github.amirgamet1144.imagegrab.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -15,23 +17,28 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -48,18 +55,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.amirgamet1144.imagegrab.R
 import io.github.amirgamet1144.imagegrab.domain.model.DownloadProgressState
+import io.github.amirgamet1144.imagegrab.domain.model.VisualStyle
 import io.github.amirgamet1144.imagegrab.ui.theme.LocalStyleTokens
 
 @Composable
@@ -67,12 +79,13 @@ fun Modifier.bouncyPressScale(
     interactionSource: InteractionSource,
     pressedScale: Float = 0.96f
 ): Modifier {
+    val tokens = LocalStyleTokens.current
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
+            dampingRatio = tokens.springDamping,
+            stiffness = tokens.springStiffness
         ),
         label = "bouncyPressScale"
     )
@@ -91,34 +104,54 @@ fun StyledCard(
 ) {
     val tokens = LocalStyleTokens.current
     val shape = RoundedCornerShape(tokens.cardCorner)
-    val border = if (tokens.showHairlineBorder) {
-        BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outlineVariant)
-    } else null
+    val resolvedColor = if (tokens.isGlass) {
+        containerColor.copy(alpha = (containerColor.alpha * tokens.glassSurfaceAlpha).coerceIn(0.82f, 0.96f))
+    } else {
+        containerColor
+    }
+    val border = when {
+        tokens.isGlass && tokens.isDark -> BorderStroke(
+            tokens.borderWidth,
+            Color.White.copy(alpha = if (tokens.oledTrueBlack) 0.16f else 0.12f)
+        )
+        tokens.isGlass -> BorderStroke(
+            tokens.borderWidth,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = tokens.borderAlpha)
+        )
+        tokens.showHairlineBorder -> BorderStroke(
+            tokens.borderWidth,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = tokens.borderAlpha)
+        )
+        else -> null
+    }
 
     if (onClick != null) {
         Surface(
             onClick = onClick,
             modifier = modifier,
             shape = shape,
-            color = containerColor,
+            color = resolvedColor,
             border = border,
-            tonalElevation = tokens.cardElevation,
+            tonalElevation = 0.dp,
             content = content
         )
     } else {
         Surface(
             modifier = modifier,
             shape = shape,
-            color = containerColor,
+            color = resolvedColor,
             border = border,
-            tonalElevation = tokens.cardElevation,
+            tonalElevation = 0.dp,
             content = content
         )
     }
 }
 
 @Composable
-fun ShimmerImageCard(modifier: Modifier = Modifier) {
+fun ShimmerImageCard(
+    modifier: Modifier = Modifier,
+    matchParent: Boolean = false
+) {
     val tokens = LocalStyleTokens.current
     val transition = rememberInfiniteTransition(label = "shimmer")
     val progress by transition.animateFloat(
@@ -138,10 +171,14 @@ fun ShimmerImageCard(modifier: Modifier = Modifier) {
         end = Offset((progress + 1f) * 400f, 400f)
     )
 
+    val sizedModifier = if (matchParent) {
+        modifier.fillMaxWidth().fillMaxHeight()
+    } else {
+        modifier.fillMaxWidth().aspectRatio(0.84f)
+    }
+
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(0.85f)
+        modifier = sizedModifier
             .clip(RoundedCornerShape(tokens.imageCardCorner))
             .background(brush)
     )
@@ -158,7 +195,7 @@ fun ClipboardPillBanner(
     AnimatedVisibility(
         visible = detectedUrl != null,
         enter = slideInVertically(
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            animationSpec = spring(dampingRatio = tokens.springDamping, stiffness = tokens.springStiffness),
             initialOffsetY = { -it }
         ) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
@@ -170,9 +207,12 @@ fun ClipboardPillBanner(
                     .fillMaxWidth()
                     .testTag("clipboard_pill"),
                 shape = RoundedCornerShape(tokens.buttonCorner),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                tonalElevation = 4.dp,
-                shadowElevation = 6.dp
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (tokens.isGlass) 0.90f else 1f),
+                border = if (tokens.showHairlineBorder) {
+                    BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                } else null,
+                tonalElevation = if (tokens.isGlass) 2.dp else 4.dp,
+                shadowElevation = if (tokens.isUltraMinimal) 0.dp else 6.dp
             ) {
                 Row(
                     modifier = Modifier
@@ -237,24 +277,27 @@ fun DownloadProgressBanner(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tokens = LocalStyleTokens.current
     AnimatedVisibility(
         visible = state.isRunning,
         enter = slideInVertically { -it } + fadeIn(),
         exit = slideOutVertically { -it } + fadeOut(),
         modifier = modifier
     ) {
-        val tokens = LocalStyleTokens.current
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("download_progress_banner"),
             shape = RoundedCornerShape(tokens.cardCorner),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            shadowElevation = 4.dp
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (tokens.isGlass) 0.88f else 1f),
+            border = if (tokens.showHairlineBorder) {
+                BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outlineVariant.copy(alpha = tokens.borderAlpha))
+            } else null,
+            shadowElevation = if (tokens.isUltraMinimal) 0.dp else 4.dp
         ) {
             Column(
                 modifier = Modifier
-                    .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                    .animateContentSize(animationSpec = spring(dampingRatio = tokens.springDamping, stiffness = tokens.springStiffness))
                     .padding(14.dp)
             ) {
                 Row(
@@ -280,7 +323,7 @@ fun DownloadProgressBanner(
                                     state.completedCount,
                                     state.totalCount
                                 ),
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                             if (state.currentFile.isNotBlank()) {
@@ -310,7 +353,7 @@ fun DownloadProgressBanner(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
-                        .clip(RoundedCornerShape(999.dp)),
+                        .clip(CircleShape),
                     color = MaterialTheme.colorScheme.secondary,
                     trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.16f)
                 )
@@ -343,7 +386,7 @@ fun MiniBadge(
 
 data class SegmentedTabItem(
     val label: String,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    val icon: ImageVector? = null
 )
 
 @Composable
@@ -354,24 +397,53 @@ fun TonalSegmentedTabs(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
+    if (items.isEmpty()) return
     val tokens = LocalStyleTokens.current
+    val safeIndex = selectedIndex.coerceIn(0, items.lastIndex)
+
     val outerRadius = when (tokens.style) {
-        io.github.amirgamet1144.imagegrab.domain.model.VisualStyle.EXPRESSIVE -> 999.dp
-        io.github.amirgamet1144.imagegrab.domain.model.VisualStyle.MINIMALIST -> 12.dp
-        io.github.amirgamet1144.imagegrab.domain.model.VisualStyle.OLED_BLACK -> 999.dp
+        VisualStyle.IOS_GLASS -> 999.dp
+        VisualStyle.ULTRA_MINIMALIST -> 10.dp
+        VisualStyle.CLASSIC -> 999.dp
     }
     val innerRadius = when (tokens.style) {
-        io.github.amirgamet1144.imagegrab.domain.model.VisualStyle.EXPRESSIVE -> 999.dp
-        io.github.amirgamet1144.imagegrab.domain.model.VisualStyle.MINIMALIST -> 9.dp
-        io.github.amirgamet1144.imagegrab.domain.model.VisualStyle.OLED_BLACK -> 999.dp
+        VisualStyle.IOS_GLASS -> 999.dp
+        VisualStyle.ULTRA_MINIMALIST -> 8.dp
+        VisualStyle.CLASSIC -> 999.dp
     }
     val trackColor = when (tokens.style) {
-        io.github.amirgamet1144.imagegrab.domain.model.VisualStyle.OLED_BLACK -> MaterialTheme.colorScheme.surfaceContainerHigh
-        else -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (enabled) 0.72f else 0.35f)
+        VisualStyle.IOS_GLASS -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(
+            alpha = if (enabled) (if (tokens.isDark) 0.56f else 0.72f) else 0.30f
+        )
+        VisualStyle.ULTRA_MINIMALIST -> MaterialTheme.colorScheme.surfaceContainer
+        VisualStyle.CLASSIC -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(
+            alpha = if (enabled) 0.72f else 0.35f
+        )
     }
     val trackBorder = if (tokens.showHairlineBorder) {
-        BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.9f else 0.4f))
+        BorderStroke(
+            tokens.borderWidth,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) tokens.borderAlpha else 0.25f)
+        )
     } else null
+
+    val pillColor = when {
+        !enabled -> Color.Transparent
+        tokens.isGlass -> if (tokens.isDark) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f) else Color.White
+        tokens.isUltraMinimal -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)
+        else -> MaterialTheme.colorScheme.primaryContainer
+    }
+    val pillBorder = when {
+        !enabled -> null
+        tokens.isGlass -> BorderStroke(
+            0.7.dp,
+            if (tokens.isDark) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            else Color.Black.copy(alpha = 0.06f)
+        )
+        tokens.isUltraMinimal -> BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        tokens.oledTrueBlack -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+        else -> null
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -379,46 +451,71 @@ fun TonalSegmentedTabs(
         color = trackColor,
         border = trackBorder
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .height(52.dp)
+                .padding(4.dp)
         ) {
-            items.forEachIndexed { index, item ->
-                val isSelected = index == selectedIndex
-                val activeBg = when {
-                    !enabled -> Color.Transparent
-                    isSelected -> MaterialTheme.colorScheme.primaryContainer
-                    else -> Color.Transparent
-                }
-                val activeBorder = if (isSelected && tokens.style == io.github.amirgamet1144.imagegrab.domain.model.VisualStyle.OLED_BLACK && enabled) {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-                } else null
-                val contentColor = when {
-                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
+            val count = items.size
+            val slotWidth = maxWidth / count
+            val indicatorOffset by animateDpAsState(
+                targetValue = slotWidth * safeIndex,
+                animationSpec = spring(
+                    dampingRatio = tokens.springDamping,
+                    stiffness = tokens.springStiffness
+                ),
+                label = "seg_indicator_offset"
+            )
 
-                Surface(
-                    onClick = { if (enabled && !isSelected) onSelect(index) },
-                    enabled = enabled,
-                    shape = RoundedCornerShape(innerRadius),
-                    color = androidx.compose.animation.animateColorAsState(
-                        targetValue = activeBg,
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                        label = "seg_bg"
-                    ).value,
-                    border = activeBorder,
-                    tonalElevation = if (isSelected && tokens.style == io.github.amirgamet1144.imagegrab.domain.model.VisualStyle.EXPRESSIVE) 2.dp else 0.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                ) {
+            // Smooth sliding capsule indicator
+            Surface(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(slotWidth)
+                    .fillMaxHeight(),
+                shape = RoundedCornerShape(innerRadius),
+                color = pillColor,
+                border = pillBorder,
+                shadowElevation = if (tokens.isGlass && enabled && !tokens.isDark) 3.dp else 0.dp
+            ) {}
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEachIndexed { index, item ->
+                    val isSelected = index == safeIndex
+                    val targetContentColor = when {
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        isSelected && tokens.isGlass && !tokens.isDark -> MaterialTheme.colorScheme.onSurface
+                        isSelected && tokens.isUltraMinimal -> MaterialTheme.colorScheme.onBackground
+                        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val contentColor by animateColorAsState(
+                        targetValue = targetContentColor,
+                        animationSpec = tween(180),
+                        label = "seg_content_color"
+                    )
+                    val interaction = remember { MutableInteractionSource() }
+
                     Row(
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(innerRadius))
+                            .clickable(
+                                enabled = enabled,
+                                interactionSource = interaction,
+                                indication = null
+                            ) {
+                                if (!isSelected) onSelect(index)
+                            }
+                            .bouncyPressScale(interaction, pressedScale = 0.96f)
+                            .padding(horizontal = 6.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -429,7 +526,7 @@ fun TonalSegmentedTabs(
                                 tint = contentColor,
                                 modifier = Modifier.size(17.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(5.dp))
                         }
                         Text(
                             text = item.label,
@@ -444,4 +541,3 @@ fun TonalSegmentedTabs(
         }
     }
 }
-

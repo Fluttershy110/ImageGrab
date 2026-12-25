@@ -34,6 +34,7 @@ object LogExportHelper {
     )
     private val BEARER_TOKEN = Regex("""(?i)\bBearer\s+[A-Za-z0-9._\-+/=]+""")
     private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
+    private val NETSCAPE_COOKIE_LINE = Regex("""(?m)^(?:#HttpOnly_)?\.?[A-Za-z0-9.\-]+\t(?:TRUE|FALSE)\t[^\t\r\n]*\t(?:TRUE|FALSE)\t\d+\t[^\t\r\n]+\t[^\r\n]*$""")
 
     fun nowIsoTimestamp(): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
@@ -61,6 +62,7 @@ object LogExportHelper {
                 out = out.replace(proxyCfg.username, "***")
             }
         }
+        out = NETSCAPE_COOKIE_LINE.replace(out, "[redacted-cookie-line]")
         out = URL_USERINFO.replace(out) { m -> "${m.groupValues[1]}://***:***@" }
         out = AUTH_HEADER.replace(out) { m -> "${m.groupValues[1]}: ***" }
         out = COOKIE_HEADER.replace(out) { m -> "${m.groupValues[1]}: ***" }

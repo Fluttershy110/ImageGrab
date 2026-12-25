@@ -751,6 +751,90 @@ object HttpClientProvider {
         return true
     }
 
+    /**
+     * Imports cookies from standard Netscape cookies.txt content (including #HttpOnly_ lines).
+     * Never logs raw cookie values.
+     */
+    fun importNetscapeCookies(rawText: String): NetscapeImportResult {
+        val parsed = NetscapeCookieHelper.parse(rawText)
+        if (parsed.entries.isEmpty()) return parsed
+        val byHost = parsed.entries.groupBy { NetscapeCookieHelper.normalizeHost(it.domain) }
+        byHost.forEach { (host, list) ->
+            if (host.isBlank()) return@forEach
+            val urlStr = "https://$host/"
+            val httpUrl = urlStr.toHttpUrlOrNull() ?: return@forEach
+            val okCookies = list.mapNotNull { entry ->
+                runCatching {
+                    val builder = Cookie.Builder()
+                        .name(entry.name)
+                        .value(entry.value)
+                        .path(entry.path)
+                    if (entry.includeSubdomains) {
+                        builder.domain(host)
+                    } else {
+                        builder.hostOnlyDomain(host)
+                    }
+                    if (entry.secure) builder.secure()
+                    if (entry.httpOnly) builder.httpOnly()
+                    if (entry.expiresAtEpochSec > 0L) {
+                        builder.expiresAt(entry.expiresAtEpochSec * 1000L)
+                    }
+                    builder.build()
+                }.getOrNull()
+            }
+            if (okCookies.isNotEmpty()) {
+                cookieJar.saveFromResponse(httpUrl, okCookies)
+                runCatching {
+                    val cm = android.webkit.CookieManager.getInstance()
+                    okCookies.forEach { c ->
+                        val domainAttr = if (!c.hostOnly) "; domain=.${c.domain.trimStart('.')}" else ""
+                        val secureAttr = if (c.secure) "; Secure" else ""
+                        val httpOnlyAttr = if (c.httpOnly) "; HttpOnly" else ""
+                        cm.setCookie(urlStr, "${c.name}=${c.value}; path=${c.path}$domainAttr$secureAttr$httpOnlyAttr")
+                    }
+                    cm.flush()
+                }
+            }
+        }
+        DiagnosticLogger.info(
+            LogCategory.NETWORK,
+            "Imported Netscape cookies count=${parsed.entries.size} domains=${parsed.domainsCount} skipped=${parsed.skippedLines}"
+        )
+        return parsed
+    }
+
+    /**
+     * Exports all in-memory cookies to standard Netscape cookies.txt format.
+     */
+    fun exportNetscapeCookies(): String {
+        val entries = mutableListOf<NetscapeCookieEntry>()
+        val nowSec = System.currentTimeMillis() / 1000L
+        cookieStore.forEach { (host, list) ->
+            synchronized(list) {
+                list.forEach { c ->
+                    val expSec = if (c.persistent) (c.expiresAt / 1000L).coerceAtLeast(0L) else 0L
+                    if (expSec in 1 until nowSec) return@forEach
+                    val cookieDomain = c.domain.ifBlank { host }
+                    val includeSub = !c.hostOnly
+                    entries.add(
+                        NetscapeCookieEntry(
+                            domain = if (includeSub && !cookieDomain.startsWith(".")) ".$cookieDomain" else cookieDomain,
+                            rootDomain = NetscapeCookieHelper.extractRootDomain(cookieDomain),
+                            includeSubdomains = includeSub,
+                            path = c.path.ifBlank { "/" },
+                            secure = c.secure,
+                            httpOnly = c.httpOnly,
+                            expiresAtEpochSec = expSec,
+                            name = c.name,
+                            value = c.value
+                        )
+                    )
+                }
+            }
+        }
+        return NetscapeCookieHelper.export(entries)
+    }
+
     fun clearCookiesForDomain(domain: String) {
         val cleanHost = domain.trim().lowercase().removePrefix("www.")
         val keysToRemove = cookieStore.keys.filter { it == cleanHost || it.endsWith(".$cleanHost") }

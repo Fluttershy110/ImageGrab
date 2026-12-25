@@ -3,6 +3,7 @@ package io.github.amirgamet1144.imagegrab.data.local
 import io.github.amirgamet1144.imagegrab.domain.model.AppLanguage
 import io.github.amirgamet1144.imagegrab.domain.model.AppPreferences
 import io.github.amirgamet1144.imagegrab.domain.model.ColorPaletteSeed
+import io.github.amirgamet1144.imagegrab.domain.model.CustomThemeConfig
 import io.github.amirgamet1144.imagegrab.domain.model.DeepScanMode
 import io.github.amirgamet1144.imagegrab.domain.model.DeepScanResultMode
 import io.github.amirgamet1144.imagegrab.domain.model.FileNamingTemplate
@@ -13,7 +14,10 @@ import io.github.amirgamet1144.imagegrab.domain.model.ProxyConfig
 import io.github.amirgamet1144.imagegrab.domain.model.ProxyMode
 import io.github.amirgamet1144.imagegrab.domain.model.ProxyType
 import io.github.amirgamet1144.imagegrab.domain.model.QualityPreset
+import io.github.amirgamet1144.imagegrab.domain.model.ThemeBorderStyle
+import io.github.amirgamet1144.imagegrab.domain.model.ThemeDensity
 import io.github.amirgamet1144.imagegrab.domain.model.ThemeMode
+import io.github.amirgamet1144.imagegrab.domain.model.ThemeMotionStyle
 import io.github.amirgamet1144.imagegrab.domain.model.UserAgentPreset
 import io.github.amirgamet1144.imagegrab.domain.model.VisualStyle
 import io.github.amirgamet1144.imagegrab.domain.model.ZeroPadWidth
@@ -27,9 +31,12 @@ object SettingsJsonCodec {
             put("schemaVersion", SCHEMA_VERSION)
             put("visualStyle", prefs.visualStyle.name)
             put("themeMode", prefs.themeMode.name)
+            put("oledTrueBlack", prefs.oledTrueBlack)
             put("dynamicColor", prefs.dynamicColor)
             put("colorPalette", prefs.colorPalette.name)
+            put("customTheme", encodeCustomTheme(prefs.customTheme))
             put("language", prefs.language.tag)
+            put("privateScanEnabled", prefs.privateScanEnabled)
             put("githubRepoSlug", prefs.githubRepoSlug)
 
             put("deepScan", JSONObject().apply {
@@ -86,6 +93,7 @@ object SettingsJsonCodec {
                 put("exportZipByDefault", prefs.exportZipByDefault)
                 put("useForegroundService", prefs.useForegroundService)
                 put("fileNamingTemplate", prefs.fileNamingTemplate.name)
+                put("customFileNamePattern", prefs.customFileNamePattern)
                 put("zeroPadWidth", prefs.zeroPadWidth.name)
             })
         }
@@ -100,12 +108,18 @@ object SettingsJsonCodec {
             val net = root.optJSONObject("network")
             val dl = root.optJSONObject("download")
 
+            val rawStyle = root.optString("visualStyle", "")
+            val wasLegacyOled = rawStyle.equals("OLED_BLACK", ignoreCase = true)
             current.copy(
-                visualStyle = root.optEnum("visualStyle", current.visualStyle),
-                themeMode = root.optEnum("themeMode", current.themeMode),
+                visualStyle = if (rawStyle.isNotBlank()) VisualStyle.fromStoredName(rawStyle) else current.visualStyle,
+                themeMode = root.optEnum("themeMode", if (wasLegacyOled) ThemeMode.DARK else current.themeMode),
+                oledTrueBlack = root.optBoolean("oledTrueBlack", if (wasLegacyOled) true else current.oledTrueBlack),
                 dynamicColor = root.optBoolean("dynamicColor", current.dynamicColor),
                 colorPalette = root.optEnum("colorPalette", current.colorPalette),
+                customTheme = root.optJSONObject("customTheme")?.let { decodeCustomTheme(it, current.customTheme) }
+                    ?: current.customTheme,
                 language = root.optString("language", current.language.tag).let { AppLanguage.fromTag(it) },
+                privateScanEnabled = root.optBoolean("privateScanEnabled", current.privateScanEnabled),
                 githubRepoSlug = root.optString("githubRepoSlug", current.githubRepoSlug).ifBlank { current.githubRepoSlug },
 
                 deepScanMode = ds?.optEnum("mode", current.deepScanMode) ?: current.deepScanMode,
@@ -158,9 +172,50 @@ object SettingsJsonCodec {
                 exportZipByDefault = dl?.optBoolean("exportZipByDefault", current.exportZipByDefault) ?: current.exportZipByDefault,
                 useForegroundService = dl?.optBoolean("useForegroundService", current.useForegroundService) ?: current.useForegroundService,
                 fileNamingTemplate = dl?.optEnum("fileNamingTemplate", current.fileNamingTemplate) ?: current.fileNamingTemplate,
+                customFileNamePattern = dl?.optString("customFileNamePattern", current.customFileNamePattern)
+                    ?.takeIf { it.isNotBlank() } ?: current.customFileNamePattern,
                 zeroPadWidth = dl?.optEnum("zeroPadWidth", current.zeroPadWidth) ?: current.zeroPadWidth
             )
         }
+
+    fun encodeCustomTheme(cfg: CustomThemeConfig): JSONObject = JSONObject().apply {
+        put("enabled", cfg.enabled)
+        put("useCustomColors", cfg.useCustomColors)
+        put("primaryHex", cfg.primaryHex)
+        put("secondaryHex", cfg.secondaryHex)
+        put("backgroundHex", cfg.backgroundHex)
+        put("surfaceHex", cfg.surfaceHex)
+        if (cfg.cornerRadiusOverrideDp != null) put("cornerRadiusOverrideDp", cfg.cornerRadiusOverrideDp)
+        if (cfg.borderStyle != null) put("borderStyle", cfg.borderStyle.name)
+        if (cfg.glassTranslucency != null) put("glassTranslucency", cfg.glassTranslucency.toDouble())
+        put("density", cfg.density.name)
+        put("motionStyle", cfg.motionStyle.name)
+    }
+
+    fun decodeCustomTheme(obj: JSONObject, fallback: CustomThemeConfig = CustomThemeConfig()): CustomThemeConfig {
+        val rawCorner = if (obj.has("cornerRadiusOverrideDp") && !obj.isNull("cornerRadiusOverrideDp")) {
+            obj.optInt("cornerRadiusOverrideDp", 16).coerceIn(6, 28)
+        } else null
+        val rawBorder = obj.optString("borderStyle", "").takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { enumValueOf<ThemeBorderStyle>(raw) }.getOrNull()
+        }
+        val rawGlass = if (obj.has("glassTranslucency") && !obj.isNull("glassTranslucency")) {
+            obj.optDouble("glassTranslucency", 0.88).toFloat().coerceIn(0.45f, 1.0f)
+        } else null
+        return CustomThemeConfig(
+            enabled = obj.optBoolean("enabled", fallback.enabled),
+            useCustomColors = obj.optBoolean("useCustomColors", fallback.useCustomColors),
+            primaryHex = obj.optString("primaryHex", fallback.primaryHex).ifBlank { fallback.primaryHex },
+            secondaryHex = obj.optString("secondaryHex", fallback.secondaryHex).ifBlank { fallback.secondaryHex },
+            backgroundHex = obj.optString("backgroundHex", fallback.backgroundHex),
+            surfaceHex = obj.optString("surfaceHex", fallback.surfaceHex),
+            cornerRadiusOverrideDp = rawCorner,
+            borderStyle = rawBorder,
+            glassTranslucency = rawGlass,
+            density = obj.optEnum("density", fallback.density),
+            motionStyle = obj.optEnum("motionStyle", fallback.motionStyle)
+        )
+    }
 
     private inline fun <reified T : Enum<T>> JSONObject.optEnum(key: String, fallback: T): T {
         val raw = optString(key, "")

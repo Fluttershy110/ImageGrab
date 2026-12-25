@@ -17,7 +17,7 @@ android {
           ?.removePrefix("v")
           ?.removePrefix("V")
           ?.ifBlank { null }
-          ?: "1.0.0"
+          ?: "1.2.0"
   val appVersionCode =
       (project.findProperty("versionCode") as String?)?.trim()?.toIntOrNull()?.takeIf { it > 0 }
           ?: 1
@@ -109,6 +109,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.coil.gif)
+  implementation(libs.coil.svg)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // implementation(libs.firebase.firestore)

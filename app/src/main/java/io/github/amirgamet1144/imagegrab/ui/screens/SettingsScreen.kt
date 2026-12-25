@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -234,12 +235,13 @@ fun SettingsScreen(
         AnimatedContent(
             targetState = currentPage,
             transitionSpec = {
+                val rtlSign = if (preferences.language.isRtl) -1 else 1
                 if (targetState == SettingsPage.HUB) {
-                    (slideInHorizontally(tween(220)) { -it / 6 } + fadeIn(tween(180))) togetherWith
-                        (slideOutHorizontally(tween(180)) { it / 6 } + fadeOut(tween(150)))
+                    (slideInHorizontally(tween(220)) { -rtlSign * (it / 6) } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(180)) { rtlSign * (it / 6) } + fadeOut(tween(150)))
                 } else {
-                    (slideInHorizontally(tween(220)) { it / 6 } + fadeIn(tween(180))) togetherWith
-                        (slideOutHorizontally(tween(180)) { -it / 6 } + fadeOut(tween(150)))
+                    (slideInHorizontally(tween(220)) { rtlSign * (it / 6) } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(180)) { -rtlSign * (it / 6) } + fadeOut(tween(150)))
                 }
             },
             label = "settingsPageTransition",
@@ -248,12 +250,15 @@ fun SettingsScreen(
                 .widthIn(max = 680.dp)
         ) { page ->
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding(),
                 contentPadding = PaddingValues(
                     start = tokens.screenPadding,
                     end = tokens.screenPadding,
                     top = contentPadding.calculateTopPadding() + 8.dp,
-                    bottom = contentPadding.calculateBottomPadding() + 28.dp
+                    bottom = contentPadding.calculateBottomPadding() +
+                        if (page == SettingsPage.HUB) 32.dp else 44.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -449,6 +454,8 @@ fun SettingsScreen(
                                     onDeleteCustomProfile = { viewModel.deleteCustomSiteProfile(it) }
                                 )
 
+                                io.github.amirgamet1144.imagegrab.ui.components.SiteRecipesSection()
+
                                 HighlightSettingBox(active = activeHighlightKey == DiagnosticSettingKeys.NET_PROXY) {
                                     ProxySettingsCard(
                                         proxyConfig = preferences.proxyConfig,
@@ -553,6 +560,14 @@ fun SettingsScreen(
                         }
 
                         SettingsPage.HUB -> Unit
+                    }
+
+                    if (page != SettingsPage.HUB) {
+                        item {
+                            Spacer(
+                                modifier = Modifier.height(if (tokens.useFloatingNavBar) 16.dp else 8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -821,6 +836,7 @@ private fun DownloadNamingSubPageContent(
                             FileNamingTemplate.SEQUENTIAL -> R.string.naming_sequential
                             FileNamingTemplate.PROJECT_SEQUENTIAL -> R.string.naming_project_seq
                             FileNamingTemplate.INDEX_ORIGINAL -> R.string.naming_index_original
+                            FileNamingTemplate.CUSTOM -> R.string.naming_custom
                         }
                         FilterChip(
                             selected = preferences.fileNamingTemplate == tpl,
@@ -828,6 +844,53 @@ private fun DownloadNamingSubPageContent(
                             label = { Text(stringResource(labelRes)) }
                         )
                     }
+                }
+                if (preferences.fileNamingTemplate == FileNamingTemplate.CUSTOM) {
+                    var patternDraft by remember(preferences.customFileNamePattern) {
+                        mutableStateOf(preferences.customFileNamePattern)
+                    }
+                    OutlinedTextField(
+                        value = patternDraft,
+                        onValueChange = { next ->
+                            patternDraft = next
+                            viewModel.setCustomFileNamePattern(next)
+                        },
+                        label = { Text(stringResource(R.string.naming_custom_pattern_label)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(tokens.inputCorner),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("naming_custom_pattern_input")
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        io.github.amirgamet1144.imagegrab.domain.model.FilenameTemplateFormatter.SUPPORTED_TOKENS.forEach { token ->
+                            FilterChip(
+                                selected = patternDraft.contains(token, ignoreCase = true),
+                                onClick = {
+                                    val updated = if (patternDraft.isBlank()) token else "${patternDraft.trimEnd('_', '-', ' ')}_$token"
+                                    patternDraft = updated
+                                    viewModel.setCustomFileNamePattern(updated)
+                                },
+                                shape = RoundedCornerShape(tokens.buttonCorner),
+                                label = { Text(token, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    val previewName = remember(patternDraft, preferences.zeroPadWidth) {
+                        io.github.amirgamet1144.imagegrab.domain.model.FilenameTemplateFormatter.buildPreview(
+                            pattern = patternDraft,
+                            zeroPadWidth = preferences.zeroPadWidth
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.naming_live_preview, previewName),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("naming_live_preview_text")
+                    )
                 }
                 if (preferences.fileNamingTemplate != FileNamingTemplate.ORIGINAL) {
                     Text(stringResource(R.string.zero_pad_label), style = MaterialTheme.typography.labelLarge)

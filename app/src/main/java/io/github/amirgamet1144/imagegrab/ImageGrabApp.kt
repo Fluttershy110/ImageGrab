@@ -6,8 +6,11 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
+import coil.decode.SvgDecoder
 import coil.disk.DiskCache
+import coil.intercept.Interceptor
 import coil.memory.MemoryCache
+import coil.request.CachePolicy
 import io.github.amirgamet1144.imagegrab.data.local.AppDatabase
 import io.github.amirgamet1144.imagegrab.data.local.HistoryRepository
 import io.github.amirgamet1144.imagegrab.data.local.PreferencesRepository
@@ -34,6 +37,7 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
         val db = AppDatabase.getInstance(this)
         historyRepository = HistoryRepository(db.galleryHistoryDao())
         DiagnosticLogger.init(this)
+        io.github.amirgamet1144.imagegrab.data.local.SiteRecipeRepository.init(this)
         HttpClientProvider.registerNetworkMonitor(this)
     }
 
@@ -202,6 +206,19 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
         return ImageLoader.Builder(this)
             .okHttpClient(coilClient)
             .components {
+                add(Interceptor { chain ->
+                    val req = chain.request
+                    val isPrivate = HttpClientProvider.currentPrefs.privateScanEnabled
+                    val updated = if (isPrivate && req.diskCachePolicy != CachePolicy.DISABLED) {
+                        req.newBuilder()
+                            .diskCachePolicy(CachePolicy.DISABLED)
+                            .build()
+                    } else {
+                        req
+                    }
+                    chain.proceed(updated)
+                })
+                add(SvgDecoder.Factory())
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     add(ImageDecoderDecoder.Factory())
                 } else {
@@ -210,16 +227,18 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
             }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
+                    .maxSizePercent(0.20)
+                    .strongReferencesEnabled(true)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("coil_cache"))
-                    .maxSizePercent(0.05)
+                    .maxSizeBytes(COIL_DISK_CACHE_BYTES)
                     .build()
             }
-            .crossfade(true)
+            .allowRgb565(true)
+            .crossfade(COIL_CROSSFADE_MS)
             .build()
     }
 
@@ -236,6 +255,8 @@ class ImageGrabApp : Application(), ImageLoaderFactory {
         private const val COIL_KEEP_ALIVE_SECONDS = 30L
         private const val COIL_RETRY_MIN_DELAY_MS = 400L
         private const val COIL_RETRY_MAX_DELAY_MS = 800L
+        private const val COIL_DISK_CACHE_BYTES = 150L * 1024L * 1024L
+        private const val COIL_CROSSFADE_MS = 140
 
         internal fun isCoilRetryableSocketError(throwable: Throwable?): Boolean {
             var cur: Throwable? = throwable

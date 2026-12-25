@@ -3,9 +3,18 @@ package io.github.amirgamet1144.imagegrab.domain.model
 import java.util.Locale
 
 enum class VisualStyle {
-    EXPRESSIVE,
-    MINIMALIST,
-    OLED_BLACK
+    IOS_GLASS,
+    ULTRA_MINIMALIST,
+    CLASSIC;
+
+    companion object {
+        fun fromStoredName(raw: String?): VisualStyle = when (raw?.trim()?.uppercase(Locale.ROOT)) {
+            "IOS_GLASS", "EXPRESSIVE", "OLED_BLACK" -> IOS_GLASS
+            "ULTRA_MINIMALIST", "MINIMALIST" -> ULTRA_MINIMALIST
+            "CLASSIC" -> CLASSIC
+            else -> IOS_GLASS
+        }
+    }
 }
 
 enum class ThemeMode {
@@ -19,15 +28,69 @@ enum class ColorPaletteSeed {
     OCEAN,
     INDIGO,
     FOREST,
+    ROSE,
+    CRIMSON,
     CORAL,
-    AMBER
+    AMBER,
+    GOLD,
+    EMERALD,
+    SAGE,
+    MINT,
+    CYAN,
+    VIOLET,
+    LAVENDER,
+    SLATE
+}
+
+enum class ThemeBorderStyle {
+    NONE,
+    HAIRLINE,
+    CRISP
+}
+
+enum class ThemeDensity {
+    COMPACT,
+    COMFORTABLE,
+    SPACIOUS
+}
+
+enum class ThemeMotionStyle {
+    EXPRESSIVE_SPRING,
+    SMOOTH,
+    MINIMAL
+}
+
+data class CustomThemeConfig(
+    val enabled: Boolean = false,
+    val useCustomColors: Boolean = false,
+    val primaryHex: String = "#006B6B",
+    val secondaryHex: String = "#1A7A68",
+    val backgroundHex: String = "",
+    val surfaceHex: String = "",
+    val cornerRadiusOverrideDp: Int? = null,
+    val borderStyle: ThemeBorderStyle? = null,
+    val glassTranslucency: Float? = null,
+    val density: ThemeDensity = ThemeDensity.COMFORTABLE,
+    val motionStyle: ThemeMotionStyle = ThemeMotionStyle.EXPRESSIVE_SPRING
+) {
+    val hasAnyCustomization: Boolean
+        get() = enabled ||
+            useCustomColors ||
+            backgroundHex.isNotBlank() ||
+            surfaceHex.isNotBlank() ||
+            cornerRadiusOverrideDp != null ||
+            borderStyle != null ||
+            glassTranslucency != null ||
+            density != ThemeDensity.COMFORTABLE ||
+            motionStyle != ThemeMotionStyle.EXPRESSIVE_SPRING
 }
 
 enum class FileNamingTemplate {
     ORIGINAL,
     SEQUENTIAL,
     PROJECT_SEQUENTIAL,
-    INDEX_ORIGINAL
+    INDEX_ORIGINAL,
+    CUSTOM
 }
 
 enum class ZeroPadWidth(val fixedDigits: Int?) {
@@ -233,6 +296,20 @@ data class ExtractedImage(
 
     val dimensionText: String?
         get() = if (width != null && height != null && width > 0 && height > 0) "${width}×${height}" else null
+
+    val isTransparentCandidate: Boolean
+        get() = format == ImageFormat.PNG || format == ImageFormat.WEBP
+
+    val isAnimatedCandidate: Boolean
+        get() {
+            if (format == ImageFormat.GIF) return true
+            if (format == ImageFormat.WEBP) {
+                val lower = (url + " " + filename).lowercase(Locale.ROOT)
+                return lower.contains("anim") || lower.contains("animated") ||
+                    lower.contains("gif") || lower.contains("loop")
+            }
+            return false
+        }
 }
 
 sealed interface ScanState {
@@ -287,11 +364,14 @@ enum class ScanPhase {
 
 data class AppPreferences(
     // Visual & Language
-    val visualStyle: VisualStyle = VisualStyle.EXPRESSIVE,
+    val visualStyle: VisualStyle = VisualStyle.IOS_GLASS,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val oledTrueBlack: Boolean = false,
     val dynamicColor: Boolean = true,
     val colorPalette: ColorPaletteSeed = ColorPaletteSeed.TEAL,
+    val customTheme: CustomThemeConfig = CustomThemeConfig(),
     val language: AppLanguage = AppLanguage.fromSystemLocale(),
+    val privateScanEnabled: Boolean = false,
 
     // Deep Gallery Scan
     val deepScanMode: DeepScanMode = DeepScanMode.AUTO_DETECT,
@@ -338,6 +418,7 @@ data class AppPreferences(
     val exportZipByDefault: Boolean = false,
     val useForegroundService: Boolean = true,
     val fileNamingTemplate: FileNamingTemplate = FileNamingTemplate.ORIGINAL,
+    val customFileNamePattern: String = FilenameTemplateFormatter.DEFAULT_CUSTOM_PATTERN,
     val zeroPadWidth: ZeroPadWidth = ZeroPadWidth.AUTO,
 
     // Updates & Diagnostics
@@ -374,6 +455,7 @@ data class DownloadConfig(
     val useForegroundService: Boolean = true,
     val retryMode: Boolean = false,
     val fileNamingTemplate: FileNamingTemplate = FileNamingTemplate.ORIGINAL,
+    val customFileNamePattern: String = FilenameTemplateFormatter.DEFAULT_CUSTOM_PATTERN,
     val zeroPadWidth: ZeroPadWidth = ZeroPadWidth.AUTO
 )
 

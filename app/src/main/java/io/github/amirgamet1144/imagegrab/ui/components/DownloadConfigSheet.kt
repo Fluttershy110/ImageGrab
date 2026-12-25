@@ -349,6 +349,7 @@ fun DownloadConfigSheet(
                         FileNamingTemplate.SEQUENTIAL -> R.string.naming_sequential
                         FileNamingTemplate.PROJECT_SEQUENTIAL -> R.string.naming_project_seq
                         FileNamingTemplate.INDEX_ORIGINAL -> R.string.naming_index_original
+                        FileNamingTemplate.CUSTOM -> R.string.naming_custom
                     }
                     FilterChip(
                         selected = namingTemplate == tpl,
@@ -439,6 +440,7 @@ fun DownloadConfigSheet(
                             downloadDelayMs = preferences.downloadDelayMs,
                             useForegroundService = preferences.useForegroundService,
                             fileNamingTemplate = namingTemplate,
+                            customFileNamePattern = preferences.customFileNamePattern,
                             zeroPadWidth = zeroPadWidth
                         )
                     )

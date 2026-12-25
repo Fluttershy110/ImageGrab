@@ -2,6 +2,14 @@ package io.github.amirgamet1144.imagegrab.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -27,13 +35,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Animation
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.BrokenImage
@@ -43,14 +53,18 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,7 +72,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FabPosition
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,10 +83,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -84,6 +98,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -91,11 +106,13 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import io.github.amirgamet1144.imagegrab.R
 import io.github.amirgamet1144.imagegrab.data.extraction.SpriteCropHelper
 import io.github.amirgamet1144.imagegrab.data.network.ImageRetryPipeline
@@ -114,11 +131,15 @@ import io.github.amirgamet1144.imagegrab.ui.components.ActiveSmartProfileBadge
 import io.github.amirgamet1144.imagegrab.ui.components.DiagnosticBannerHost
 import io.github.amirgamet1144.imagegrab.ui.components.DomainProfilePromptBanner
 import io.github.amirgamet1144.imagegrab.ui.components.DownloadProgressBanner
+import io.github.amirgamet1144.imagegrab.ui.components.LiquidGlassSurface
 import io.github.amirgamet1144.imagegrab.ui.components.MiniBadge
 import io.github.amirgamet1144.imagegrab.ui.components.RateLimitDiagnosticBanner
 import io.github.amirgamet1144.imagegrab.ui.components.ShimmerImageCard
 import io.github.amirgamet1144.imagegrab.ui.components.StyledCard
 import io.github.amirgamet1144.imagegrab.ui.components.bouncyPressScale
+import io.github.amirgamet1144.imagegrab.ui.components.liquidGlassBackdrop
+import io.github.amirgamet1144.imagegrab.ui.components.rememberLiquidGlassParams
+import io.github.amirgamet1144.imagegrab.ui.components.rememberLiquidGlassState
 import io.github.amirgamet1144.imagegrab.ui.theme.LocalStyleTokens
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -167,7 +188,13 @@ fun GalleryScreen(
     onRetryFailedItems: () -> Unit = {},
     onPauseScan: () -> Unit = onCancelScan,
     suggestMiniBrowser: Boolean = false,
-    onDismissMiniBrowserTip: () -> Unit = {}
+    onDismissMiniBrowserTip: () -> Unit = {},
+    isPrivateMode: Boolean = false,
+    onToggleTransparentFilter: () -> Unit = {},
+    onToggleAnimatedFilter: () -> Unit = {},
+    onToggleSmartDeduplicate: () -> Unit = {},
+    isComputingDHashes: Boolean = false,
+    hiddenDuplicateCount: Int = 0
 ) {
     BackHandler { onBack() }
 
@@ -179,11 +206,44 @@ fun GalleryScreen(
         mutableStateMapOf<String, ManualRetryCardState>()
     }
     var showSortMenu by remember { mutableStateOf(false) }
+    var hideSmallIcons by remember { mutableStateOf(false) }
 
-    val selectedCount = (scanState as? ScanState.Success)?.images?.count { it.isSelected } ?: 0
-    val hasTinyPixels = (scanState as? ScanState.Success)?.images?.any { it.isTrackingPixel } == true
+    val selectedCount by remember(scanState) {
+        derivedStateOf {
+            (scanState as? ScanState.Success)?.images?.count { it.isSelected } ?: 0
+        }
+    }
+    val hasTinyPixels by remember(scanState) {
+        derivedStateOf {
+            (scanState as? ScanState.Success)?.images?.any { it.isTrackingPixel } == true
+        }
+    }
+    val hasSmallIcons by remember(visibleImages) {
+        derivedStateOf {
+            visibleImages.any { isSmallIconImage(it) }
+        }
+    }
+    val visibleIndexByKey = remember(visibleImages) {
+        buildMap(visibleImages.size) {
+            visibleImages.forEachIndexed { idx, img ->
+                val key = galleryImageStableKey(img)
+                if (!containsKey(key)) put(key, idx)
+            }
+        }
+    }
+    val displayedImages by remember(visibleImages, hideSmallIcons) {
+        derivedStateOf {
+            val base = if (hideSmallIcons) {
+                visibleImages.filterNot { isSmallIconImage(it) }
+            } else {
+                visibleImages
+            }
+            base.distinctBy { galleryImageStableKey(it) }
+        }
+    }
 
     Scaffold(
+        floatingActionButtonPosition = FabPosition.Center,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -210,11 +270,40 @@ fun GalleryScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         if (scanState is ScanState.Success && selectedCount == 0) {
-                            Text(
-                                text = stringResource(R.string.scan_complete_summary, visibleImages.size),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.scan_complete_summary, displayedImages.size),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (isPrivateMode) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.gallery_private_badge),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 },
@@ -311,26 +400,63 @@ fun GalleryScreen(
             )
         },
         floatingActionButton = {
-            if (scanState is ScanState.Success && visibleImages.isNotEmpty()) {
-                val label = if (selectedCount > 0) {
-                    stringResource(R.string.btn_download_selected, selectedCount)
+            if (scanState is ScanState.Success && displayedImages.isNotEmpty()) {
+                val targetCount = if (selectedCount > 0) selectedCount else displayedImages.size
+                val label = stringResource(R.string.btn_download_capsule, targetCount)
+                val capsuleShape = if (tokens.isGlass) {
+                    RoundedCornerShape(999.dp)
                 } else {
-                    stringResource(R.string.btn_download_all, visibleImages.size)
+                    RoundedCornerShape(tokens.buttonCorner)
                 }
-                ExtendedFloatingActionButton(
+                val capsuleInteraction = remember { MutableInteractionSource() }
+                val capsuleColor = if (tokens.isGlass) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+                val capsuleBorder = if (tokens.isGlass) {
+                    BorderStroke(
+                        width = 0.8.dp,
+                        color = Color.White.copy(alpha = if (tokens.isDark) 0.28f else 0.42f)
+                    )
+                } else {
+                    null
+                }
+                Surface(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         onOpenDownloadSheet()
                     },
-                    shape = RoundedCornerShape(tokens.buttonCorner),
-                    containerColor = MaterialTheme.colorScheme.primary,
+                    interactionSource = capsuleInteraction,
+                    shape = capsuleShape,
+                    color = capsuleColor,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                    text = { Text(label, style = MaterialTheme.typography.labelLarge) },
+                    border = capsuleBorder,
+                    shadowElevation = if (tokens.isUltraMinimal) 0.dp else 10.dp,
+                    tonalElevation = if (tokens.isGlass) 6.dp else 0.dp,
                     modifier = Modifier
                         .navigationBarsPadding()
+                        .height(52.dp)
+                        .bouncyPressScale(capsuleInteraction)
                         .testTag("download_all_fab")
-                )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     ) { innerPadding ->
@@ -360,7 +486,8 @@ fun GalleryScreen(
                         scanState = scanState,
                         onPause = onPauseScan,
                         onCancel = onCancelScan,
-                        bottomPadding = innerPadding.calculateBottomPadding()
+                        bottomPadding = innerPadding.calculateBottomPadding(),
+                        isPrivateMode = isPrivateMode
                     )
                 }
 
@@ -663,8 +790,13 @@ fun GalleryScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
-                            selected = filterState.formatFilter == null,
-                            onClick = { onFormatFilterChange(null) },
+                            selected = filterState.formatFilter == null && !filterState.transparentOnly && !filterState.animatedOnly,
+                            onClick = {
+                                onFormatFilterChange(null)
+                                if (filterState.transparentOnly) onToggleTransparentFilter()
+                                if (filterState.animatedOnly) onToggleAnimatedFilter()
+                            },
+                            shape = RoundedCornerShape(tokens.buttonCorner),
                             label = { Text(stringResource(R.string.filter_all)) }
                         )
                         listOf(ImageFormat.JPG, ImageFormat.PNG, ImageFormat.WEBP, ImageFormat.GIF).forEach { fmt ->
@@ -673,13 +805,109 @@ fun GalleryScreen(
                                 onClick = {
                                     onFormatFilterChange(if (filterState.formatFilter == fmt) null else fmt)
                                 },
+                                shape = RoundedCornerShape(tokens.buttonCorner),
                                 label = { Text(fmt.label) }
+                            )
+                        }
+                        FilterChip(
+                            selected = filterState.transparentOnly,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleTransparentFilter()
+                            },
+                            shape = RoundedCornerShape(tokens.buttonCorner),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Opacity,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.filter_transparent_alpha), maxLines = 1) },
+                            modifier = Modifier.testTag("gallery_filter_alpha_chip")
+                        )
+                        FilterChip(
+                            selected = filterState.animatedOnly,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleAnimatedFilter()
+                            },
+                            shape = RoundedCornerShape(tokens.buttonCorner),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Animation,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.filter_animated), maxLines = 1) },
+                            modifier = Modifier.testTag("gallery_filter_animated_chip")
+                        )
+                        FilterChip(
+                            selected = filterState.smartDeduplicate,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleSmartDeduplicate()
+                            },
+                            shape = RoundedCornerShape(tokens.buttonCorner),
+                            leadingIcon = {
+                                if (isComputingDHashes) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = if (filterState.smartDeduplicate && hiddenDuplicateCount > 0) {
+                                        stringResource(R.string.filter_dedup_active_count, hiddenDuplicateCount)
+                                    } else {
+                                        stringResource(R.string.filter_dedup_smart)
+                                    },
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier.testTag("gallery_smart_dedup_chip")
+                        )
+                        if (hasSmallIcons || hideSmallIcons) {
+                            FilterChip(
+                                selected = hideSmallIcons,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    hideSmallIcons = !hideSmallIcons
+                                },
+                                shape = RoundedCornerShape(tokens.buttonCorner),
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VisibilityOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        stringResource(
+                                            if (hideSmallIcons) R.string.show_small_icons
+                                            else R.string.hide_small_icons
+                                        ),
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.testTag("gallery_hide_icons_chip")
                             )
                         }
                         if (hasTinyPixels) {
                             FilterChip(
                                 selected = !filterState.hideTrackingPixels,
                                 onClick = onToggleTinyPixels,
+                                shape = RoundedCornerShape(tokens.buttonCorner),
                                 label = {
                                     Text(
                                         stringResource(
@@ -692,7 +920,7 @@ fun GalleryScreen(
                         }
                     }
 
-                    if (visibleImages.isEmpty()) {
+                    if (displayedImages.isEmpty()) {
                         ErrorOrEmptyContent(
                             title = stringResource(R.string.scan_empty_title),
                             description = stringResource(R.string.scan_empty_desc),
@@ -714,23 +942,27 @@ fun GalleryScreen(
                                 .fillMaxSize()
                                 .testTag("gallery_grid")
                         ) {
-                            itemsIndexed(
-                                items = visibleImages,
-                                key = { idx, item -> "${item.id}_${item.cropRect?.cacheKey ?: "full"}_$idx" }
-                            ) { idx, image ->
+                            items(
+                                items = displayedImages,
+                                key = { item -> galleryImageStableKey(item) },
+                                contentType = { "image_card" }
+                            ) { image ->
+                                val itemKey = galleryImageStableKey(image)
+                                val trueIndex = visibleIndexByKey[itemKey] ?: 0
                                 val itemRetryState = manualRetryStates[image.id]
                                 GalleryImageCard(
                                     image = image,
                                     anySelected = selectedCount > 0,
                                     reloadEpoch = imageReloadEpoch,
                                     retryState = itemRetryState,
+                                    isPrivateMode = isPrivateMode,
                                     modifier = Modifier.animateItem(),
                                     onTap = {
                                         if (selectedCount > 0) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onToggleSelection(image.id)
                                         } else {
-                                            onImageTap(idx)
+                                            onImageTap(trueIndex)
                                         }
                                     },
                                     onLongPress = {
@@ -800,137 +1032,235 @@ fun GalleryScreen(
     }
 }
 
+private fun galleryImageStableKey(image: ExtractedImage): String =
+    "${image.id}_${image.cropRect?.cacheKey ?: "full"}"
+
+private fun isSmallIconImage(image: ExtractedImage): Boolean {
+    val w = image.width ?: return false
+    val h = image.height ?: return false
+    return w > 0 && h > 0 && maxOf(w, h) < 120
+}
+
 @Composable
 private fun ScanningContent(
     scanState: ScanState.Scanning,
     onPause: () -> Unit,
     onCancel: () -> Unit,
-    bottomPadding: androidx.compose.ui.unit.Dp
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    isPrivateMode: Boolean = false
 ) {
     val tokens = LocalStyleTokens.current
-    Column(modifier = Modifier.fillMaxSize()) {
-        StyledCard(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = tokens.screenPadding, vertical = 8.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                val statusText = when (scanState.phase) {
-                    ScanPhase.CONNECTING -> stringResource(R.string.scan_connecting)
-                    ScanPhase.PARSING -> stringResource(R.string.scan_parsing)
-                    ScanPhase.RESOLVING_ORIGINALS -> stringResource(R.string.scan_resolving)
-                    ScanPhase.DEEP_SCANNING -> when {
-                        scanState.indexPageTotal > 1 && scanState.currentPage == 0 -> stringResource(
-                            R.string.scan_index_page_progress,
-                            scanState.indexPageCurrent,
-                            scanState.indexPageTotal,
-                            scanState.totalPages
-                        )
-                        scanState.indexPageTotal > 1 -> stringResource(
-                            R.string.scan_deep_page_item_progress,
-                            scanState.indexPageCurrent,
-                            scanState.indexPageTotal,
-                            scanState.currentPage,
-                            scanState.totalPages
-                        )
-                        else -> stringResource(
-                            R.string.scan_deep_progress,
-                            scanState.currentPage,
-                            scanState.totalPages
-                        )
-                    }
-                    ScanPhase.JS_FALLBACK -> stringResource(R.string.scan_js_fallback)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (scanState.phase == ScanPhase.DEEP_SCANNING) {
-                        TextButton(
-                            onClick = onPause,
-                            modifier = Modifier.testTag("scan_pause_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Pause,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.scan_pause))
-                        }
-                    }
-                    TextButton(
-                        onClick = onCancel,
-                        modifier = Modifier.testTag("scan_cancel_button")
-                    ) {
-                        Text(stringResource(R.string.scan_cancel))
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                if (scanState.phase == ScanPhase.DEEP_SCANNING && scanState.totalPages > 0) {
-                    LinearProgressIndicator(
-                        progress = { scanState.currentPage.toFloat() / scanState.totalPages.toFloat() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                    )
-                }
-                if (scanState.streamedImages.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = stringResource(R.string.scan_streamed_count, scanState.streamedImages.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                    )
-                }
-            }
+    val capsuleShape = when {
+        tokens.isGlass -> RoundedCornerShape(28.dp)
+        tokens.isUltraMinimal -> RoundedCornerShape(tokens.cardCorner)
+        else -> RoundedCornerShape(20.dp)
+    }
+    val capsuleBg = when {
+        tokens.isGlass -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+            alpha = if (tokens.isDark) 0.78f else 0.86f
+        )
+        tokens.isUltraMinimal -> MaterialTheme.colorScheme.surfaceContainerLow
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val capsuleBorder = when {
+        tokens.isGlass -> BorderStroke(
+            width = tokens.borderWidth,
+            color = if (tokens.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.72f)
+        )
+        tokens.showHairlineBorder -> BorderStroke(
+            width = tokens.borderWidth,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = tokens.borderAlpha)
+        )
+        else -> null
+    }
+    val streamedUnique by remember(scanState.streamedImages) {
+        derivedStateOf { scanState.streamedImages.distinctBy { galleryImageStableKey(it) } }
+    }
+    val rawProgress = if (scanState.phase == ScanPhase.DEEP_SCANNING && scanState.totalPages > 0) {
+        (scanState.currentPage.toFloat() / scanState.totalPages.toFloat()).coerceIn(0f, 1f)
+    } else {
+        null
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawProgress ?: 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "scan_capsule_progress"
+    )
+    val primaryLabel = when (scanState.phase) {
+        ScanPhase.DEEP_SCANNING -> if (scanState.totalPages > 0) {
+            stringResource(R.string.scan_compact_progress, scanState.currentPage, scanState.totalPages)
+        } else {
+            stringResource(R.string.scan_resolving)
         }
+        ScanPhase.CONNECTING -> stringResource(R.string.scan_connecting)
+        ScanPhase.PARSING -> stringResource(R.string.scan_parsing)
+        ScanPhase.RESOLVING_ORIGINALS -> stringResource(R.string.scan_resolving)
+        ScanPhase.JS_FALLBACK -> stringResource(R.string.scan_js_fallback)
+    }
 
-        // Progressive live grid while Deep Scan resolves items; shimmer cards before first image arrives
+    val pulseTransition = rememberInfiniteTransition(label = "scan_dot_pulse")
+    val dotAlpha by pulseTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scan_dot_alpha"
+    )
+
+    val scanGlassState = rememberLiquidGlassState()
+    val scanCapsuleRadius = when {
+        tokens.isGlass -> 28.dp
+        tokens.isUltraMinimal -> tokens.cardCorner
+        else -> 20.dp
+    }
+    val scanGlassParams = rememberLiquidGlassParams(
+        baseTintLight = MaterialTheme.colorScheme.surfaceContainerHigh,
+        baseTintDark = MaterialTheme.colorScheme.surfaceContainerHigh,
+        cornerRadiusDp = scanCapsuleRadius,
+        extraBorderColor = when {
+            tokens.isGlass && tokens.isDark -> Color.White.copy(alpha = 0.18f)
+            tokens.isGlass -> Color.White.copy(alpha = 0.72f)
+            tokens.showHairlineBorder -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = tokens.borderAlpha)
+            else -> Color.Transparent
+        },
+        borderWidth = tokens.borderWidth
+    )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Progressive live grid scrolls directly underneath the frosted progress capsule
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 152.dp),
             contentPadding = PaddingValues(
                 start = tokens.screenPadding,
                 end = tokens.screenPadding,
-                top = 8.dp,
+                top = 74.dp,
                 bottom = bottomPadding + 24.dp
             ),
             horizontalArrangement = Arrangement.spacedBy(tokens.gridSpacing),
             verticalArrangement = Arrangement.spacedBy(tokens.gridSpacing),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .liquidGlassBackdrop(scanGlassState, enabled = tokens.isGlass)
         ) {
-            if (scanState.streamedImages.isEmpty()) {
-                items(8) {
+            if (streamedUnique.isEmpty()) {
+                items(8, key = { "shimmer_$it" }, contentType = { "shimmer" }) {
                     ShimmerImageCard()
                 }
             } else {
-                itemsIndexed(
-                    items = scanState.streamedImages,
-                    key = { idx, item -> "${item.id}_$idx" }
-                ) { _, image ->
+                items(
+                    items = streamedUnique,
+                    key = { item -> galleryImageStableKey(item) },
+                    contentType = { "image_card" }
+                ) { image ->
                     GalleryImageCard(
                         image = image,
                         anySelected = false,
+                        isPrivateMode = isPrivateMode,
                         onTap = {},
                         onLongPress = {},
                         onToggleCheck = {},
                         onSplit = {}
+                    )
+                }
+            }
+        }
+
+        // Compact frosted Liquid Glass progress capsule floating above the scrolling grid
+        LiquidGlassSurface(
+            shape = capsuleShape,
+            glassState = scanGlassState,
+            params = scanGlassParams,
+            enableBlur = tokens.isGlass,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = tokens.screenPadding, vertical = 8.dp)
+                .testTag("scan_progress_capsule")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .graphicsLayer { alpha = dotAlpha }
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = primaryLabel,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (streamedUnique.isNotEmpty()) {
+                            Text(
+                                text = "•",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            )
+                            Text(
+                                text = stringResource(R.string.scan_compact_found, streamedUnique.size),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (scanState.phase == ScanPhase.DEEP_SCANNING) {
+                        IconButton(
+                            onClick = onPause,
+                            modifier = Modifier.testTag("scan_pause_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Pause,
+                                contentDescription = stringResource(R.string.scan_pause),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onCancel,
+                        modifier = Modifier.testTag("scan_cancel_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = stringResource(R.string.scan_cancel),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                val progressModifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 7.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                if (rawProgress != null) {
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        modifier = progressModifier
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        modifier = progressModifier
                     )
                 }
             }
@@ -954,6 +1284,7 @@ private fun GalleryImageCard(
     anySelected: Boolean,
     reloadEpoch: Int = 0,
     retryState: ManualRetryCardState? = null,
+    isPrivateMode: Boolean = false,
     modifier: Modifier = Modifier,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
@@ -968,6 +1299,15 @@ private fun GalleryImageCard(
     val interactionSource = remember { MutableInteractionSource() }
     val border = when {
         image.isSelected -> BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
+        tokens.isGlass && tokens.isDark -> BorderStroke(
+            tokens.borderWidth,
+            Color.White.copy(alpha = if (tokens.oledTrueBlack) 0.16f else 0.12f)
+        )
+        tokens.isGlass -> BorderStroke(
+            tokens.borderWidth,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = tokens.borderAlpha)
+        )
+        tokens.isUltraMinimal -> null
         tokens.showHairlineBorder -> BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outlineVariant)
         else -> null
     }
@@ -1022,16 +1362,20 @@ private fun GalleryImageCard(
                     retryNonce,
                     reloadEpoch,
                     cachedKey,
-                    cachedUrl
+                    cachedUrl,
+                    isPrivateMode
                 ) {
                     if (cachedKey != null && cachedUrl != null) {
                         ImageRequest.Builder(context)
                             .data(cachedUrl)
                             .memoryCacheKey(cachedKey)
+                            .size(SpriteCropHelper.THUMBNAIL_MAX_PX, SpriteCropHelper.THUMBNAIL_MAX_PX)
+                            .precision(Precision.INEXACT)
+                            .allowRgb565(true)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.DISABLED)
                             .networkCachePolicy(CachePolicy.DISABLED)
-                            .crossfade(true)
+                            .crossfade(140)
                             .build()
                     } else {
                         SpriteCropHelper.buildImageRequest(
@@ -1082,7 +1426,7 @@ private fun GalleryImageCard(
                 )
             }
 
-            if (isManualRetrying || (isLoading && !isError && retryState?.failureReason == null)) {
+            if (isManualRetrying) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1095,18 +1439,18 @@ private fun GalleryImageCard(
                         modifier = Modifier.size(24.dp),
                         color = MaterialTheme.colorScheme.primary
                     )
-                    if (isManualRetrying) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = stringResource(R.string.image_retrying_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.image_retrying_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
                 }
+            } else if (isLoading && !isError && retryState?.failureReason == null) {
+                ShimmerImageCard(matchParent = true)
             }
 
             val showErrorOverlay = !isManualRetrying && cachedKey == null &&
@@ -1154,7 +1498,11 @@ private fun GalleryImageCard(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(8.dp),
+                    .padding(
+                        start = 8.dp,
+                        bottom = 8.dp,
+                        end = if (detectedStrip && !image.isSpriteTile) 52.dp else 8.dp
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 MiniBadge(
@@ -1206,20 +1554,23 @@ private fun GalleryImageCard(
                 }
             }
 
-            // Dimensions badge & optional fallback preview badge
-            if (image.dimensionText != null || usedFallbackPreview) {
+            // Dimensions badge & optional fallback preview badge (hidden in Ultra-Minimalist for distraction-free grid)
+            val showTopBadges = (!tokens.isUltraMinimal && image.dimensionText != null) || usedFallbackPreview
+            if (showTopBadges) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    image.dimensionText?.let { dim ->
-                        MiniBadge(
-                            text = dim,
-                            containerColor = Color.Black.copy(alpha = 0.62f),
-                            contentColor = Color.White
-                        )
+                    if (!tokens.isUltraMinimal) {
+                        image.dimensionText?.let { dim ->
+                            MiniBadge(
+                                text = dim,
+                                containerColor = Color.Black.copy(alpha = 0.62f),
+                                contentColor = Color.White
+                            )
+                        }
                     }
                     if (usedFallbackPreview) {
                         MiniBadge(
@@ -1232,23 +1583,55 @@ private fun GalleryImageCard(
                 }
             }
 
-            // Selection checkbox (48dp touch target)
-            IconButton(
-                onClick = onToggleCheck,
-                modifier = Modifier.align(Alignment.TopEnd)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (image.isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.42f),
-                    modifier = Modifier.size(26.dp)
+            // Selection checkbox (48dp touch target; crisp scrim + white hairline ring when unselected)
+            if (!tokens.isUltraMinimal || anySelected || image.isSelected) {
+                val checkScale by animateFloatAsState(
+                    targetValue = if (image.isSelected) 1.08f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "gallery_check_scale"
+                )
+                IconButton(
+                    onClick = onToggleCheck,
+                    modifier = Modifier.align(Alignment.TopEnd)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (image.isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                            contentDescription = null,
-                            tint = if (image.isSelected) MaterialTheme.colorScheme.onPrimary else Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (image.isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.Black.copy(alpha = 0.42f)
+                        },
+                        border = if (image.isSelected) {
+                            BorderStroke(1.dp, Color.White.copy(alpha = 0.65f))
+                        } else {
+                            BorderStroke(1.dp, Color.White.copy(alpha = 0.72f))
+                        },
+                        modifier = Modifier
+                            .size(26.dp)
+                            .graphicsLayer {
+                                scaleX = checkScale
+                                scaleY = checkScale
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (image.isSelected) {
+                                    Icons.Rounded.CheckCircle
+                                } else {
+                                    Icons.Rounded.RadioButtonUnchecked
+                                },
+                                contentDescription = stringResource(R.string.content_desc_toggle_selection),
+                                tint = if (image.isSelected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    Color.White.copy(alpha = 0.92f)
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }

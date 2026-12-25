@@ -423,16 +423,31 @@ object ImageRetryPipeline {
                     )
                 }
 
-                val decoded = decodeBitmapSafely(bytes, cropRect)
-                if (decoded == null) {
+                val contentType = response.header("Content-Type")
+                val payloadIssue = classifyNonBitmapPayload(contentType, bytes)
+                if (payloadIssue != null) {
                     DiagnosticLogger.warn(
                         LogCategory.COIL,
-                        "S$strategyNumber ($strategyName) decode failed (${bytes.size} bytes) [$proto] host=$host (${elapsedMs}ms)"
+                        "S$strategyNumber ($strategyName) non-bitmap payload: $payloadIssue (ct=${contentType.orEmpty()}, ${bytes.size} bytes) [$proto] host=$host (${elapsedMs}ms)"
                     )
                     return AttemptOutcome(
                         statusCode = response.code,
                         protocol = proto,
-                        shortReason = "Decode error",
+                        shortReason = payloadIssue,
+                        elapsedMs = elapsedMs
+                    )
+                }
+
+                val decoded = decodeBitmapSafely(bytes, cropRect)
+                if (decoded == null) {
+                    DiagnosticLogger.warn(
+                        LogCategory.COIL,
+                        "S$strategyNumber ($strategyName) unsupported/unreadable image (${bytes.size} bytes, ct=${contentType.orEmpty()}) [$proto] host=$host (${elapsedMs}ms)"
+                    )
+                    return AttemptOutcome(
+                        statusCode = response.code,
+                        protocol = proto,
+                        shortReason = "Unsupported",
                         elapsedMs = elapsedMs
                     )
                 }
@@ -464,9 +479,8 @@ object ImageRetryPipeline {
                 shortReason = reason,
                 elapsedMs = elapsedMs
             )
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
             val reason = formatShortFailureReason(code = null, is1015 = false, throwable = t)
             DiagnosticLogger.warn(
@@ -572,6 +586,127 @@ object ImageRetryPipeline {
         }
         return key
     }
+
+    internal fun classifyNonBitmapPayload(contentType: String?, bytes: ByteArray): String? {
+        val ct = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        val headLen = minOf(bytes.size, 256)
+        val headText = if (headLen > 0) {
+            String(bytes, 0, headLen, Charsets.ISO_8859_1)
+                .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                .lowercase()
+        } else {
+            ""
+        }
+
+        // Fast-detect SVG before bitmap decoding (BitmapFactory/ImageDecoder cannot decode SVG vectors)
+        if (ct == "image/svg+xml" ||
+            ct.contains("svg") ||
+            headText.startsWith("<svg") ||
+            (headText.startsWith("<?xml") && headText.contains("<svg"))
+        ) {
+            return "SVG"
+        }
+
+        // Detect HTML error/challenge pages served with HTTP 200
+        if (ct == "text/html" ||
+            ct == "application/xhtml+xml" ||
+            headText.startsWith("<!doctype html") ||
+            headText.startsWith("<html") ||
+            headText.startsWith("<head") ||
+            headText.startsWith("<body") ||
+            headText.startsWith("<script")
+        ) {
+            return "HTML page"
+        }
+
+        if (ct == "application/json" || ct.endsWith("+json")) return "Not an image"
+        if (ct.startsWith("video/")) return "Video"
+        if (ct.startsWith("audio/")) return "Audio"
+        if (ct.startsWith("text/")) return "Not an image"
+        if (ct == "application/javascript" || ct == "text/javascript" || ct == "application/pdf") {
+            return "Not an image"
+        }
+
+        if (isMp4VideoFtyp(bytes)) return "Video"
+        if (isKnownRasterMagic(bytes)) return null
+
+        if (ct.startsWith("image/")) {
+            return "Unsupported"
+        }
+        if (headText.startsWith("{") || headText.startsWith("[")) {
+            return "Not an image"
+        }
+        return if (ct.isNotBlank() && ct != "application/octet-stream" && ct != "binary/octet-stream") {
+            "Not an image"
+        } else {
+            "Unsupported"
+        }
+    }
+
+    private fun isKnownRasterMagic(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        val b2 = bytes[2].toInt() and 0xFF
+        val b3 = bytes[3].toInt() and 0xFF
+        // JPEG
+        if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return true
+        // PNG
+        if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return true
+        // GIF
+        if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38) return true
+        // BMP
+        if (b0 == 0x42 && b1 == 0x4D) return true
+        // TIFF (II or MM)
+        if ((b0 == 0x49 && b1 == 0x49 && b2 == 0x2A && b3 == 0x00) ||
+            (b0 == 0x4D && b1 == 0x4D && b2 == 0x00 && b3 == 0x2A)
+        ) return true
+        // ICO / CUR
+        if (b0 == 0x00 && b1 == 0x00 && (b2 == 0x01 || b2 == 0x02) && b3 == 0x00) return true
+        // WebP: RIFF....WEBP
+        if (bytes.size >= 12 &&
+            b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46 &&
+            bytes[8].toInt() and 0xFF == 0x57 &&
+            bytes[9].toInt() and 0xFF == 0x45 &&
+            bytes[10].toInt() and 0xFF == 0x42 &&
+            bytes[11].toInt() and 0xFF == 0x50
+        ) return true
+        // AVIF / HEIF / HEIC: ....ftyp + image brand
+        if (bytes.size >= 12 &&
+            bytes[4].toInt() and 0xFF == 0x66 &&
+            bytes[5].toInt() and 0xFF == 0x74 &&
+            bytes[6].toInt() and 0xFF == 0x79 &&
+            bytes[7].toInt() and 0xFF == 0x70
+        ) {
+            val brand = String(bytes, 8, 4, Charsets.ISO_8859_1).lowercase()
+            if (brand in IMAGE_FTYP_BRANDS) return true
+        }
+        // JPEG XL
+        if (b0 == 0xFF && b1 == 0x0A) return true
+        if (bytes.size >= 12 &&
+            b0 == 0x00 && b1 == 0x00 && b2 == 0x00 && b3 == 0x0C &&
+            bytes[4].toInt() and 0xFF == 0x4A &&
+            bytes[5].toInt() and 0xFF == 0x58 &&
+            bytes[6].toInt() and 0xFF == 0x4C &&
+            bytes[7].toInt() and 0xFF == 0x20
+        ) return true
+        return false
+    }
+
+    private fun isMp4VideoFtyp(bytes: ByteArray): Boolean {
+        if (bytes.size < 12) return false
+        val isFtyp = bytes[4].toInt() and 0xFF == 0x66 &&
+            bytes[5].toInt() and 0xFF == 0x74 &&
+            bytes[6].toInt() and 0xFF == 0x79 &&
+            bytes[7].toInt() and 0xFF == 0x70
+        if (!isFtyp) return false
+        val brand = String(bytes, 8, 4, Charsets.ISO_8859_1).lowercase()
+        return brand !in IMAGE_FTYP_BRANDS
+    }
+
+    private val IMAGE_FTYP_BRANDS = setOf(
+        "avif", "avis", "heic", "heix", "hevc", "hevx", "heif", "mif1", "msf1"
+    )
 
     internal fun formatShortFailureReason(
         code: Int?,

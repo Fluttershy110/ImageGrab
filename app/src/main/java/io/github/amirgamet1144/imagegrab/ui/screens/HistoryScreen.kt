@@ -1,6 +1,7 @@
 package io.github.amirgamet1144.imagegrab.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -149,16 +151,24 @@ fun HistoryScreen(
                         end = tokens.screenPadding,
                         bottom = contentPadding.calculateBottomPadding() + 24.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (tokens.isUltraMinimal) 0.dp else 10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(itemsToShow, key = { it.id }) { entry ->
-                        HistoryEntryCard(
-                            entry = entry,
-                            onRescan = { onRescan(entry) },
-                            onToggleBookmark = { onToggleBookmark(entry) },
-                            onDelete = { onDelete(entry.id) }
-                        )
+                        Column {
+                            HistoryEntryCard(
+                                entry = entry,
+                                onRescan = { onRescan(entry) },
+                                onToggleBookmark = { onToggleBookmark(entry) },
+                                onDelete = { onDelete(entry.id) }
+                            )
+                            if (tokens.isUltraMinimal) {
+                                HorizontalDivider(
+                                    thickness = 0.6.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -178,15 +188,19 @@ private fun HistoryEntryCard(
         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.timestamp))
     }
 
-    StyledCard(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        onClick = onRescan,
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    val rowContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .then(
+                    if (tokens.isUltraMinimal) {
+                        Modifier
+                            .clickable(onClick = onRescan)
+                            .padding(vertical = 10.dp)
+                    } else {
+                        Modifier.padding(12.dp)
+                    }
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -283,6 +297,18 @@ private fun HistoryEntryCard(
                     )
                 }
             }
+        }
+    }
+
+    if (tokens.isUltraMinimal) {
+        rowContent()
+    } else {
+        StyledCard(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            onClick = onRescan,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            rowContent()
         }
     }
 }

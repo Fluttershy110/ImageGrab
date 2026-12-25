@@ -29,10 +29,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -204,45 +206,57 @@ class ImageDownloadEngine(
         var saved = 0
         val usedNames = HashSet<String>()
 
-        val outputInfo = openZipOutputStream(zipFileName)
+        val outputInfo = openZipOutputStream(zipFileName, config.customBaseFolderUri)
             ?: return@withContext ZipExportResult(null, 0, images.map { it to "Cannot create ZIP file" })
 
+        val copyBuffer = ByteArray(16 * 1024)
         try {
-            ZipOutputStream(outputInfo.stream).use { zos ->
-                images.forEachIndexed { idx, img ->
-                    val target = resolveFilenameAndMime(img, config, idx, images.size)
-                    var entryName = target.fileName
-                    var suffix = 1
-                    while (!usedNames.add(entryName.lowercase())) {
-                        val base = target.fileName.substringBeforeLast('.')
-                        val ext = target.fileName.substringAfterLast('.', "jpg")
-                        entryName = "${base}_$suffix.$ext"
-                        suffix++
-                    }
-                    onProgress(idx, images.size, entryName)
-                    if (idx > 0 && config.downloadDelayMs > 0) {
-                        kotlinx.coroutines.delay(config.downloadDelayMs.coerceIn(0, 2000).toLong())
-                    }
-
-                    val okClient = HttpClientProvider.clientForUrl(img.url, HttpClientProvider.currentPrefs.deepScanTimeoutSec)
-                    val fallbackClient = HttpClientProvider.http1FallbackClientForUrl(img.url, HttpClientProvider.currentPrefs.deepScanTimeoutSec)
-                    suspend fun fetchZipBytes(
-                        includeReferer: Boolean,
-                        forceHttp1Close: Boolean = HttpClientProvider.forceHttp1SafeMode
-                    ): Result<ByteArray> {
-                        val baseReq = HttpClientProvider.buildRequest(
-                            url = img.url,
-                            referer = img.referer,
-                            accept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-                            includeReferer = includeReferer
-                        )
-                        val req = if (forceHttp1Close) HttpClientProvider.withConnectionClose(baseReq) else baseReq
-                        val activeClient = if (forceHttp1Close) fallbackClient else okClient
-                        if (!RateLimitGate.awaitTurn(img.url)) {
-                            return Result.failure(IllegalStateException(RateLimitGate.GIVE_UP_MESSAGE))
+            outputInfo.stream.use { rawOut ->
+                BufferedOutputStream(rawOut, 32 * 1024).use { buffered ->
+                    ZipOutputStream(buffered).use { zos ->
+                        images.forEachIndexed { idx, img ->
+                            val target = resolveFilenameAndMime(img, config, idx, images.size)
+                            var entryName = target.fileName
+                            var suffix = 1
+                            while (!usedNames.add(entryName.lowercase())) {
+                                val dotIdx = target.fileName.lastIndexOf('.')
+                                entryName = if (dotIdx > 0) {
+                                    "${target.fileName.substring(0, dotIdx)}_$suffix${target.fileName.substring(dotIdx)}"
+                                } else {
+                                    "${target.fileName}_$suffix"
+                                }
+                                suffix++
+                            }
+                        onProgress(idx, images.size, entryName)
+                        if (idx > 0 && config.downloadDelayMs > 0) {
+                            kotlinx.coroutines.delay(config.downloadDelayMs.coerceIn(0, 2000).toLong())
                         }
-                        return try {
-                            Result.success(
+
+                        val okClient = HttpClientProvider.clientForUrl(img.url, HttpClientProvider.currentPrefs.deepScanTimeoutSec)
+                        val fallbackClient = HttpClientProvider.http1FallbackClientForUrl(img.url, HttpClientProvider.currentPrefs.deepScanTimeoutSec)
+                        val needsTransform = img.cropRect != null ||
+                            config.qualityPreset != QualityPreset.ORIGINAL ||
+                            config.maxWidth != MaxWidthOption.ORIGINAL ||
+                            config.outputFormat != OutputFormat.ORIGINAL
+
+                        var entryWritten = false
+                        // Streams directly into ZipOutputStream without keeping full galleries in RAM
+                        suspend fun streamZipEntry(
+                            includeReferer: Boolean,
+                            forceHttp1Close: Boolean = HttpClientProvider.forceHttp1SafeMode
+                        ): Result<Unit> {
+                            val baseReq = HttpClientProvider.buildRequest(
+                                url = img.url,
+                                referer = img.referer,
+                                accept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                                includeReferer = includeReferer
+                            )
+                            val req = if (forceHttp1Close) HttpClientProvider.withConnectionClose(baseReq) else baseReq
+                            val activeClient = if (forceHttp1Close) fallbackClient else okClient
+                            if (!RateLimitGate.awaitTurn(img.url)) {
+                                return Result.failure(IllegalStateException(RateLimitGate.GIVE_UP_MESSAGE))
+                            }
+                            return try {
                                 activeClient.newCall(req).execute().use { res ->
                                     NetworkDiagnosticsHelper.inspect(res)?.let { limit ->
                                         RateLimitGate.onLimited(img.url, limit)
@@ -250,51 +264,94 @@ class ImageDownloadEngine(
                                     }
                                     if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code}")
                                     RateLimitGate.onSuccess(img.url)
-                                    val raw = res.body?.bytes() ?: throw IllegalStateException("Empty body")
-                                    val needsTransform = img.cropRect != null ||
-                                        config.qualityPreset != QualityPreset.ORIGINAL ||
-                                        config.maxWidth != MaxWidthOption.ORIGINAL ||
-                                        config.outputFormat != OutputFormat.ORIGINAL
-                                    if (needsTransform) {
-                                        processBitmap(raw, config, img.cropRect)?.bytes ?: raw
-                                    } else raw
+                                    val body = res.body ?: throw IllegalStateException("Empty body")
+                                    if (!needsTransform) {
+                                        var wroteAny = false
+                                        var entryOpened = false
+                                        body.byteStream().use { input: InputStream ->
+                                            try {
+                                                zos.putNextEntry(ZipEntry(entryName))
+                                                entryOpened = true
+                                                entryWritten = true
+                                                while (true) {
+                                                    val read = input.read(copyBuffer)
+                                                    if (read <= 0) break
+                                                    zos.write(copyBuffer, 0, read)
+                                                    wroteAny = true
+                                                }
+                                            } finally {
+                                                if (entryOpened) {
+                                                    runCatching { zos.closeEntry() }
+                                                }
+                                            }
+                                        }
+                                        if (!wroteAny) throw IllegalStateException("Empty body")
+                                    } else {
+                                        val tmpFile = File.createTempFile("ig_zip_", ".tmp", context.cacheDir)
+                                        try {
+                                            body.byteStream().use { input ->
+                                                FileOutputStream(tmpFile).use { fos ->
+                                                    while (true) {
+                                                        val read = input.read(copyBuffer)
+                                                        if (read <= 0) break
+                                                        fos.write(copyBuffer, 0, read)
+                                                    }
+                                                }
+                                            }
+                                            val rawBytes = tmpFile.readBytes()
+                                            val finalBytes = processBitmap(rawBytes, config, img.cropRect)?.bytes ?: rawBytes
+                                            var entryOpened = false
+                                            try {
+                                                zos.putNextEntry(ZipEntry(entryName))
+                                                entryOpened = true
+                                                entryWritten = true
+                                                zos.write(finalBytes)
+                                            } finally {
+                                                if (entryOpened) {
+                                                    runCatching { zos.closeEntry() }
+                                                }
+                                            }
+                                        } finally {
+                                            if (tmpFile.exists()) tmpFile.delete()
+                                        }
+                                    }
+                                    Result.success(Unit)
                                 }
-                            )
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (ex: Throwable) {
-                            if (!forceHttp1Close && HttpClientProvider.isConnectionResetError(ex)) {
-                                fetchZipBytes(includeReferer = includeReferer, forceHttp1Close = true)
-                            } else {
-                                Result.failure(ex)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (ex: Throwable) {
+                                if (!entryWritten && !forceHttp1Close && HttpClientProvider.isConnectionResetError(ex)) {
+                                    streamZipEntry(includeReferer = includeReferer, forceHttp1Close = true)
+                                } else {
+                                    Result.failure(ex)
+                                }
                             }
                         }
-                    }
 
-                    var bytes = fetchZipBytes(includeReferer = true)
-                    var limitRetries = 0
-                    while (bytes.exceptionOrNull()?.message == "HTTP 429" &&
-                        limitRetries++ < 3 && !RateLimitGate.isExhausted(img.url)
-                    ) {
-                        bytes = fetchZipBytes(includeReferer = true)
-                    }
-                    if (bytes.isFailure) {
-                        val msg = bytes.exceptionOrNull()?.message.orEmpty()
-                        if (msg.contains("403") || msg.contains("503")) {
-                            kotlinx.coroutines.delay(HttpClientProvider.exponentialBackoffMs(0, retryMode = config.retryMode))
-                            bytes = fetchZipBytes(includeReferer = false)
+                        var entryResult = streamZipEntry(includeReferer = true)
+                        var limitRetries = 0
+                        while (entryResult.exceptionOrNull()?.message == "HTTP 429" &&
+                            limitRetries++ < 3 && !RateLimitGate.isExhausted(img.url)
+                        ) {
+                            entryResult = streamZipEntry(includeReferer = true)
+                        }
+                        if (entryResult.isFailure) {
+                            val msg = entryResult.exceptionOrNull()?.message.orEmpty()
+                            if (msg.contains("403") || msg.contains("503")) {
+                                kotlinx.coroutines.delay(HttpClientProvider.exponentialBackoffMs(0, retryMode = config.retryMode))
+                                entryResult = streamZipEntry(includeReferer = false)
+                            }
+                        }
+
+                        entryResult.onSuccess {
+                            saved++
+                        }.onFailure { err ->
+                            failed.add(img to (err.localizedMessage ?: "Download failed"))
                         }
                     }
-
-                    bytes.onSuccess { data ->
-                        zos.putNextEntry(ZipEntry(entryName))
-                        zos.write(data)
-                        zos.closeEntry()
-                        saved++
-                    }.onFailure { err ->
-                        failed.add(img to (err.localizedMessage ?: "Download failed"))
-                    }
+                    zos.flush()
                 }
+            }
             }
             outputInfo.onComplete(true)
             ZipExportResult(outputInfo.displayPath, saved, failed)
@@ -303,7 +360,8 @@ class ImageDownloadEngine(
             throw ce
         } catch (t: Throwable) {
             outputInfo.onComplete(false)
-            ZipExportResult(null, saved, failed + images.drop(saved).map { it to (t.localizedMessage ?: "ZIP error") })
+            val remaining = images.drop((saved + failed.size).coerceAtMost(images.size))
+            ZipExportResult(null, saved, failed + remaining.map { it to (t.localizedMessage ?: "ZIP error") })
         }
     }
 
@@ -334,13 +392,28 @@ class ImageDownloadEngine(
         val safeProject = UrlUtils.sanitizeFolderName(config.projectName, "ImageGrab")
         val digits = config.zeroPadWidth.resolveDigits(totalCount.coerceAtLeast(1))
         val padded = (index + 1).toString().padStart(digits, '0')
-        val formattedBase = when (config.fileNamingTemplate) {
-            FileNamingTemplate.ORIGINAL -> baseName
-            FileNamingTemplate.SEQUENTIAL -> padded
-            FileNamingTemplate.PROJECT_SEQUENTIAL -> "${safeProject}_$padded"
-            FileNamingTemplate.INDEX_ORIGINAL -> "${padded}_$baseName"
+        val fileName = when (config.fileNamingTemplate) {
+            FileNamingTemplate.ORIGINAL -> "$baseName.$finalExt"
+            FileNamingTemplate.SEQUENTIAL -> "$padded.$finalExt"
+            FileNamingTemplate.PROJECT_SEQUENTIAL -> "${safeProject}_$padded.$finalExt"
+            FileNamingTemplate.INDEX_ORIGINAL -> "${padded}_$baseName.$finalExt"
+            FileNamingTemplate.CUSTOM -> {
+                val domain = UrlUtils.extractDomain(image.pageUrl ?: image.referer ?: image.url)
+                io.github.amirgamet1144.imagegrab.domain.model.FilenameTemplateFormatter.format(
+                    pattern = config.customFileNamePattern,
+                    domain = domain,
+                    title = config.projectName,
+                    width = image.width,
+                    height = image.height,
+                    index = index,
+                    totalCount = totalCount,
+                    zeroPadWidth = config.zeroPadWidth,
+                    extension = finalExt,
+                    fallbackBase = baseName
+                ).fileName
+            }
         }
-        return TargetFileInfo(fileName = "$formattedBase.$finalExt", mimeType = finalMime)
+        return TargetFileInfo(fileName = fileName, mimeType = finalMime)
     }
 
     private fun processBitmap(
@@ -567,7 +640,25 @@ class ImageDownloadEngine(
         val onComplete: (success: Boolean) -> Unit
     )
 
-    private fun openZipOutputStream(zipFileName: String): ZipOutputHandle? {
+    private fun openZipOutputStream(zipFileName: String, customBaseUri: String? = null): ZipOutputHandle? {
+        if (!customBaseUri.isNullOrBlank()) {
+            val rootDoc = runCatching { DocumentFile.fromTreeUri(context, Uri.parse(customBaseUri)) }.getOrNull()
+            if (rootDoc != null) {
+                val zipDoc = rootDoc.createFile("application/zip", zipFileName)
+                if (zipDoc != null) {
+                    val stream = context.contentResolver.openOutputStream(zipDoc.uri)
+                    if (stream != null) {
+                        return ZipOutputHandle(
+                            stream = stream,
+                            displayPath = "${rootDoc.name}/$zipFileName",
+                            onComplete = { ok -> if (!ok) runCatching { zipDoc.delete() } }
+                        )
+                    } else {
+                        runCatching { zipDoc.delete() }
+                    }
+                }
+            }
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/ImageGrab"
             val values = ContentValues().apply {

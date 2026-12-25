@@ -11,9 +11,11 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.amirgamet1144.imagegrab.domain.model.AppLanguage
 import io.github.amirgamet1144.imagegrab.domain.model.AppPreferences
 import io.github.amirgamet1144.imagegrab.domain.model.ColorPaletteSeed
+import io.github.amirgamet1144.imagegrab.domain.model.CustomThemeConfig
 import io.github.amirgamet1144.imagegrab.domain.model.DeepScanMode
 import io.github.amirgamet1144.imagegrab.domain.model.DeepScanResultMode
 import io.github.amirgamet1144.imagegrab.domain.model.FileNamingTemplate
+import io.github.amirgamet1144.imagegrab.domain.model.FilenameTemplateFormatter
 import io.github.amirgamet1144.imagegrab.domain.model.GalleryOverrides
 import io.github.amirgamet1144.imagegrab.domain.model.MaxWidthOption
 import io.github.amirgamet1144.imagegrab.domain.model.OutputFormat
@@ -40,9 +42,12 @@ class PreferencesRepository(private val context: Context) {
         // Visual & Language
         val VISUAL_STYLE = stringPreferencesKey("visual_style")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val OLED_TRUE_BLACK = booleanPreferencesKey("oled_true_black")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val COLOR_PALETTE = stringPreferencesKey("color_palette")
+        val CUSTOM_THEME_JSON = stringPreferencesKey("custom_theme_json")
         val LANGUAGE = stringPreferencesKey("language")
+        val PRIVATE_SCAN_ENABLED = booleanPreferencesKey("private_scan_enabled")
 
         // Deep Gallery Scan
         val DEEP_SCAN_MODE = stringPreferencesKey("deep_scan_mode")
@@ -95,6 +100,7 @@ class PreferencesRepository(private val context: Context) {
         val EXPORT_ZIP_DEFAULT = booleanPreferencesKey("export_zip_default")
         val USE_FOREGROUND_SERVICE = booleanPreferencesKey("use_foreground_service")
         val FILE_NAMING_TEMPLATE = stringPreferencesKey("file_naming_template")
+        val CUSTOM_FILE_NAME_PATTERN = stringPreferencesKey("custom_file_name_pattern")
         val ZERO_PAD_WIDTH = stringPreferencesKey("zero_pad_width")
         val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
         val VERBOSE_DEBUG_LOGGING = booleanPreferencesKey("verbose_debug_logging")
@@ -105,12 +111,24 @@ class PreferencesRepository(private val context: Context) {
     private val defaults = AppPreferences()
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
+        val storedStyle = prefs[Keys.VISUAL_STYLE]
+        val wasLegacyOled = storedStyle.equals("OLED_BLACK", ignoreCase = true)
+        val resolvedStyle = if (storedStyle != null) VisualStyle.fromStoredName(storedStyle) else defaults.visualStyle
+        val resolvedOled = prefs[Keys.OLED_TRUE_BLACK] ?: wasLegacyOled
+        val resolvedTheme = prefs[Keys.THEME_MODE]?.let { enumOrNull<ThemeMode>(it) }
+            ?: if (wasLegacyOled) ThemeMode.DARK else defaults.themeMode
         AppPreferences(
-            visualStyle = prefs[Keys.VISUAL_STYLE]?.let { enumOrNull<VisualStyle>(it) } ?: defaults.visualStyle,
-            themeMode = prefs[Keys.THEME_MODE]?.let { enumOrNull<ThemeMode>(it) } ?: defaults.themeMode,
+            visualStyle = resolvedStyle,
+            themeMode = resolvedTheme,
+            oledTrueBlack = resolvedOled,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: defaults.dynamicColor,
             colorPalette = prefs[Keys.COLOR_PALETTE]?.let { enumOrNull<ColorPaletteSeed>(it) } ?: defaults.colorPalette,
+            customTheme = prefs[Keys.CUSTOM_THEME_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { SettingsJsonCodec.decodeCustomTheme(JSONObject(raw), defaults.customTheme) }
+                    .getOrDefault(defaults.customTheme)
+            } ?: defaults.customTheme,
             language = prefs[Keys.LANGUAGE]?.let { AppLanguage.fromTag(it) } ?: AppLanguage.fromSystemLocale(),
+            privateScanEnabled = prefs[Keys.PRIVATE_SCAN_ENABLED] ?: defaults.privateScanEnabled,
 
             deepScanMode = prefs[Keys.DEEP_SCAN_MODE]?.let { enumOrNull<DeepScanMode>(it) } ?: defaults.deepScanMode,
             deepScanAllPages = prefs[Keys.DEEP_SCAN_ALL_PAGES] ?: defaults.deepScanAllPages,
@@ -168,6 +186,8 @@ class PreferencesRepository(private val context: Context) {
             useForegroundService = prefs[Keys.USE_FOREGROUND_SERVICE] ?: defaults.useForegroundService,
             fileNamingTemplate = prefs[Keys.FILE_NAMING_TEMPLATE]?.let { enumOrNull<FileNamingTemplate>(it) }
                 ?: defaults.fileNamingTemplate,
+            customFileNamePattern = prefs[Keys.CUSTOM_FILE_NAME_PATTERN]?.takeIf { it.isNotBlank() }
+                ?: defaults.customFileNamePattern,
             zeroPadWidth = prefs[Keys.ZERO_PAD_WIDTH]?.let { enumOrNull<ZeroPadWidth>(it) }
                 ?: defaults.zeroPadWidth,
             githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG]?.takeIf { it.isNotBlank() } ?: defaults.githubRepoSlug,
@@ -184,6 +204,14 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
+    suspend fun setOledTrueBlack(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.OLED_TRUE_BLACK] = enabled }
+    }
+
+    suspend fun setPrivateScanEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PRIVATE_SCAN_ENABLED] = enabled }
+    }
+
     suspend fun setDynamicColor(enabled: Boolean) {
         context.dataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
     }
@@ -192,12 +220,32 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.COLOR_PALETTE] = palette.name }
     }
 
+    suspend fun setCustomTheme(config: CustomThemeConfig) {
+        context.dataStore.edit {
+            it[Keys.CUSTOM_THEME_JSON] = SettingsJsonCodec.encodeCustomTheme(config).toString()
+        }
+    }
+
+    suspend fun resetCustomTheme() {
+        context.dataStore.edit {
+            it.remove(Keys.CUSTOM_THEME_JSON)
+            it[Keys.COLOR_PALETTE] = defaults.colorPalette.name
+            it[Keys.DYNAMIC_COLOR] = defaults.dynamicColor
+        }
+    }
+
     suspend fun setLanguage(language: AppLanguage) {
         context.dataStore.edit { it[Keys.LANGUAGE] = language.tag }
     }
 
     suspend fun setFileNamingTemplate(template: FileNamingTemplate) {
         context.dataStore.edit { it[Keys.FILE_NAMING_TEMPLATE] = template.name }
+    }
+
+    suspend fun setCustomFileNamePattern(pattern: String) {
+        val clean = pattern.trim().take(120)
+            .ifBlank { FilenameTemplateFormatter.DEFAULT_CUSTOM_PATTERN }
+        context.dataStore.edit { it[Keys.CUSTOM_FILE_NAME_PATTERN] = clean }
     }
 
     suspend fun setZeroPadWidth(width: ZeroPadWidth) {
@@ -511,7 +559,9 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.EXPORT_ZIP_DEFAULT] = prefs.exportZipByDefault
             it[Keys.USE_FOREGROUND_SERVICE] = prefs.useForegroundService
             it[Keys.COLOR_PALETTE] = prefs.colorPalette.name
+            it[Keys.CUSTOM_THEME_JSON] = SettingsJsonCodec.encodeCustomTheme(prefs.customTheme).toString()
             it[Keys.FILE_NAMING_TEMPLATE] = prefs.fileNamingTemplate.name
+            it[Keys.CUSTOM_FILE_NAME_PATTERN] = prefs.customFileNamePattern
             it[Keys.ZERO_PAD_WIDTH] = prefs.zeroPadWidth.name
             it[Keys.GITHUB_REPO_SLUG] = prefs.githubRepoSlug
         }

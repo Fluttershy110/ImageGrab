@@ -87,6 +87,7 @@ class QuickGrabActivity : ComponentActivity() {
                 ImageGrabTheme(
                     visualStyle = prefs.visualStyle,
                     themeMode = prefs.themeMode,
+                    oledTrueBlack = prefs.oledTrueBlack,
                     dynamicColor = prefs.dynamicColor,
                     language = prefs.language
                 ) {

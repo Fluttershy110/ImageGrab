@@ -311,7 +311,8 @@ object BatchQueueManager {
                                 useForegroundService = false,
                                 retryMode = useSafeMode,
                                 fileNamingTemplate = recipe.namingTemplate,
-                                zeroPadWidth = recipe.zeroPadWidth
+                                zeroPadWidth = recipe.zeroPadWidth,
+                                customFileNamePattern = basePrefs.customFileNamePattern
                             )
 
                             for ((origIdx, img) in remaining) {

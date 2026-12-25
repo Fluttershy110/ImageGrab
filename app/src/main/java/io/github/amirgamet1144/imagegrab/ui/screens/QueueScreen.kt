@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -132,12 +133,13 @@ fun QueueScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 680.dp),
+                    .widthIn(max = 680.dp)
+                    .imePadding(),
                 contentPadding = PaddingValues(
                     start = tokens.screenPadding,
                     end = tokens.screenPadding,
                     top = innerPadding.calculateTopPadding() + 8.dp,
-                    bottom = innerPadding.calculateBottomPadding() + 28.dp
+                    bottom = innerPadding.calculateBottomPadding() + 112.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -264,6 +266,7 @@ fun QueueScreen(
                                         FileNamingTemplate.SEQUENTIAL -> R.string.naming_sequential
                                         FileNamingTemplate.PROJECT_SEQUENTIAL -> R.string.naming_project_seq
                                         FileNamingTemplate.INDEX_ORIGINAL -> R.string.naming_index_original
+                                        FileNamingTemplate.CUSTOM -> R.string.naming_custom
                                     }
                                     FilterChip(
                                         selected = recipe.namingTemplate == tpl,
