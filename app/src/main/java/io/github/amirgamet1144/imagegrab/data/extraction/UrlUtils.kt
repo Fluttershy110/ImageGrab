@@ -181,7 +181,7 @@ object UrlUtils {
         if (srcset.isBlank()) return null
         var bestUrl: String? = null
         var bestScore = -1f
-        srcset.split(",").forEach { entry ->
+        srcset.split(Regex(""",\s+""")).forEach { entry ->
             val parts = entry.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
             if (parts.isEmpty()) return@forEach
             val candidateUrl = resolve(parts[0])

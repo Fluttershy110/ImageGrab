@@ -173,4 +173,34 @@ class Phase2UnitTest {
         // Malformed JSON returns friendly Error
         assertTrue(SiteRecipeValidator.parseJson("{not valid json") is RecipeParseResult.Error)
     }
+
+    @Test
+    fun imageMagicBytes_validatesFormats_rejectsHtml_andComputesSafeSampleSize() {
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val webp = "RIFF\u0024\u0000\u0000\u0000WEBPVP8 ".toByteArray(Charsets.ISO_8859_1)
+        val avif = byteArrayOf(0, 0, 0, 0x1C) + "ftypavif".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(0, 0, 0, 0)
+        val html = "<!DOCTYPE html><html><body>Error</body></html>".toByteArray(Charsets.ISO_8859_1)
+
+        assertEquals("jpg", io.github.amirgamet1144.imagegrab.data.download.ImageMagicBytes.validatePayload("image/jpeg", jpeg)?.extension)
+        assertEquals("png", io.github.amirgamet1144.imagegrab.data.download.ImageMagicBytes.validatePayload("application/octet-stream", png)?.extension)
+        assertEquals("webp", io.github.amirgamet1144.imagegrab.data.download.ImageMagicBytes.validatePayload("image/jpeg", webp)?.extension)
+        assertEquals("avif", io.github.amirgamet1144.imagegrab.data.download.ImageMagicBytes.validatePayload("image/jpeg", avif)?.extension)
+        assertEquals(null, io.github.amirgamet1144.imagegrab.data.download.ImageMagicBytes.validatePayload("text/html", html))
+        assertEquals(null, io.github.amirgamet1144.imagegrab.data.download.ImageMagicBytes.validatePayload("image/jpeg", html))
+
+        // Extension auto-correction
+        assertEquals("photo.webp", io.github.amirgamet1144.imagegrab.data.download.ImageMagicBytes.replaceExtension("photo.jpg", "webp"))
+        assertEquals("shot.avif", io.github.amirgamet1144.imagegrab.data.download.ImageMagicBytes.replaceExtension("shot.jpg", "avif"))
+        assertEquals("keep.jpg", io.github.amirgamet1144.imagegrab.data.download.ImageMagicBytes.replaceExtension("keep.jpg", "jpg"))
+
+        // OOM-safe power-of-2 sample size for huge 8000x12000 image
+        val sample = io.github.amirgamet1144.imagegrab.data.download.ImageMagicBytes.computeSafeSampleSize(
+            srcW = 8000,
+            srcH = 12000,
+            maxDimensionCap = 4096
+        )
+        assertTrue(sample >= 4)
+        assertTrue((8000 / sample) <= 4096 && (12000 / sample) <= 4096)
+    }
 }

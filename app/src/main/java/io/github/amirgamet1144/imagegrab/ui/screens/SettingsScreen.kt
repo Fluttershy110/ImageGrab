@@ -28,10 +28,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -249,6 +252,9 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .widthIn(max = 680.dp)
         ) { page ->
+            val navBarBottom = WindowInsets.navigationBars
+                .asPaddingValues()
+                .calculateBottomPadding()
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -257,8 +263,10 @@ fun SettingsScreen(
                     start = tokens.screenPadding,
                     end = tokens.screenPadding,
                     top = contentPadding.calculateTopPadding() + 8.dp,
-                    bottom = contentPadding.calculateBottomPadding() +
-                        if (page == SettingsPage.HUB) 32.dp else 44.dp
+                    bottom = maxOf(
+                        contentPadding.calculateBottomPadding(),
+                        navBarBottom + 124.dp
+                    ) + if (page == SettingsPage.HUB) 24.dp else 44.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {

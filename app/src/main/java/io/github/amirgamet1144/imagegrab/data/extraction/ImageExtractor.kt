@@ -309,6 +309,22 @@ class ImageExtractor {
             } else cleaned
         }
 
+        fun isTinyLqipCandidate(url: String, w: Int? = null, h: Int? = null): Boolean {
+            if ((w != null && w in 1..120) || (h != null && h in 1..120)) return true
+            val lower = url.lowercase()
+            if (lower.startsWith("data:image/")) return true
+            val query = lower.substringAfter('?', "")
+            if (query.isNotEmpty()) {
+                val wMatch = Regex("""(?:^|&)(?:w|width)=(\d+)""").find(query)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val hMatch = Regex("""(?:^|&)(?:h|height)=(\d+)""").find(query)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val qMatch = Regex("""(?:^|&)(?:q|quality)=(\d+)""").find(query)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if ((wMatch != null && wMatch in 1..120) || (hMatch != null && hMatch in 1..120)) return true
+                if (qMatch != null && qMatch in 1..20 && query.contains("blur")) return true
+                if (query.contains("blur=") && (wMatch == null || wMatch <= 200)) return true
+            }
+            return false
+        }
+
         fun addImage(
             rawUrl: String,
             source: ImageSourceType,
@@ -330,7 +346,11 @@ class ImageExtractor {
 
             val existing = collected[key]
             if (existing != null) {
+                val candidatePreview = previewOverride?.let { resolve(it).ifBlank { abs } } ?: abs
+                val shouldUpgradePreview = isTinyLqipCandidate(existing.previewUrl, existing.width, existing.height) &&
+                    !isTinyLqipCandidate(candidatePreview, width, height)
                 collected[key] = existing.copy(
+                    previewUrl = if (shouldUpgradePreview) candidatePreview else existing.previewUrl,
                     altText = existing.altText.ifBlank { alt },
                     width = existing.width ?: width,
                     height = existing.height ?: height,
@@ -531,17 +551,34 @@ class ImageExtractor {
                 .ifBlank { img.attr("data-ll-src") }
                 .ifBlank { img.attr("data-actualsrc") }
 
+            val pictureBest = img.parent()?.takeIf { it.tagName().equals("picture", ignoreCase = true) }
+                ?.select("source[srcset]")
+                ?.mapNotNull { src -> UrlUtils.pickBestSrcsetCandidate(src.attr("srcset"), ::resolve) }
+                ?.firstOrNull()
+
             val srcsetBest = img.attr("srcset")
                 .ifBlank { img.attr("data-srcset") }
                 .takeIf { it.isNotBlank() }
                 ?.let { UrlUtils.pickBestSrcsetCandidate(it, ::resolve) }
+                ?: pictureBest
 
             val srcAttr = img.attr("src")
 
+            val srcIsLqip = srcAttr.isNotBlank() && isTinyLqipCandidate(resolve(srcAttr), width, height)
             val primaryCandidate = fullAttr
                 .ifBlank { srcsetBest.orEmpty() }
                 .ifBlank { lazyAttr }
+                .ifBlank { if (!srcIsLqip) srcAttr else "" }
                 .ifBlank { srcAttr }
+
+            val bestPreviewCandidate = listOf(
+                fullAttr,
+                srcsetBest.orEmpty(),
+                lazyAttr,
+                srcAttr
+            ).map { resolve(it) }
+                .firstOrNull { it.isNotBlank() && !isTinyLqipCandidate(it, if (it == resolve(srcAttr)) width else null, if (it == resolve(srcAttr)) height else null) }
+                ?: resolve(primaryCandidate)
 
             val sourceType = when {
                 fullAttr.isNotBlank() -> ImageSourceType.STATIC_IMG
@@ -550,7 +587,15 @@ class ImageExtractor {
             }
 
             if (prefs.standardHtmlEnabled && primaryCandidate.isNotBlank()) {
-                addImage(primaryCandidate, sourceType, alt = alt, width = width, height = height)
+                val safeDims = if (srcIsLqip && resolve(primaryCandidate) != resolve(srcAttr)) null to null else width to height
+                addImage(
+                    rawUrl = primaryCandidate,
+                    source = sourceType,
+                    alt = alt,
+                    width = safeDims.first,
+                    height = safeDims.second,
+                    previewOverride = bestPreviewCandidate.takeIf { it.isNotBlank() && it != resolve(primaryCandidate) }
+                )
             }
 
             val parentLink = img.closest("a[href]")
@@ -558,11 +603,14 @@ class ImageExtractor {
                 val absHref = resolve(parentLink.attr("href"))
                 if (absHref.isNotBlank()) {
                     if (prefs.standardHtmlEnabled && UrlUtils.isDirectImageUrl(absHref)) {
+                        val previewForLinked = bestPreviewCandidate.takeIf {
+                            it.isNotBlank() && !isTinyLqipCandidate(it, if (it == resolve(srcAttr)) width else null, if (it == resolve(srcAttr)) height else null)
+                        }
                         addImage(
                             rawUrl = absHref,
                             source = ImageSourceType.STATIC_IMG,
                             alt = alt.ifBlank { parentLink.attr("title") },
-                            previewOverride = primaryCandidate.ifBlank { null }
+                            previewOverride = previewForLinked
                         )
                     } else if (UrlUtils.isLikelySubPageLink(
                             href = absHref,
@@ -574,7 +622,7 @@ class ImageExtractor {
                     ) {
                         val isTiny = (width != null && width in 1..40) && (height != null && height in 1..40)
                         if (!isTiny) {
-                            galleryLinksMap.putIfAbsent(absHref, resolve(primaryCandidate))
+                            galleryLinksMap.putIfAbsent(absHref, bestPreviewCandidate)
                         }
                     }
                 }
