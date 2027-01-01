@@ -58,7 +58,7 @@ jobs:
             echo "Building tagged release ${GITHUB_REF_NAME} (versionCode=${GITHUB_RUN_NUMBER})"
             ./gradlew :app:assembleDebug \
               -PversionName="${GITHUB_REF_NAME}" \
-              -PversionCode="${GITHUB_RUN_NUMBER}" \
+              -PversionCode="$((GITHUB_RUN_NUMBER + 18))" \
               --stacktrace
           else
             ./gradlew :app:assembleDebug --stacktrace
